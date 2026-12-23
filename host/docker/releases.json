@@ -137,6 +137,30 @@
       "source_tag": "ha-0.5.1",
       "source_commit": "e08b3bc3430ae547fa15ccc594206b8cbf3cc3f2",
       "previous_image": "ghcr.io/psires/livolo-ec-ha-app@sha256:84150c421ccf89f28c528bfea29df5e54c65eb7d92820a4b34e725854a351f6d"
+    },
+    {
+      "enabled": true,
+      "kind": "standalone",
+      "image": "ghcr.io/psires/livolod",
+      "version": "0.5.3",
+      "daemon_version": "0.14.2",
+      "firmware_compat_version": "0.13",
+      "version_schema": 2,
+      "source_tag": "standalone-0.5.3",
+      "source_commit": "3f78144ca1471a36c899c01bcff5cce99c360d33",
+      "previous_image": "ghcr.io/psires/livolod@sha256:d4c1ea27432bb08d8f2350d669f16f231d85f45e9bb7d146f0b062557836929b"
+    },
+    {
+      "enabled": true,
+      "kind": "ha",
+      "image": "ghcr.io/psires/livolo-ec-ha-app",
+      "version": "0.5.3",
+      "daemon_version": "0.14.2",
+      "firmware_compat_version": "0.13",
+      "version_schema": 2,
+      "source_tag": "ha-0.5.3",
+      "source_commit": "3f78144ca1471a36c899c01bcff5cce99c360d33",
+      "previous_image": "ghcr.io/psires/livolo-ec-ha-app@sha256:a493530d6e7ea712b21ce9f8b1e5cb0c0cf0cbaad822a02a2df3d37d35a73927"
     }
   ]
 }
