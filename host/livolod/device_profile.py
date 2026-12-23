@@ -6,10 +6,18 @@ current-session observations with freshness/conflict checks before auto-add.
 """
 
 PROFILES = {
-    "0001": (1, (bytes.fromhex("000101053401"),)),
-    # The second prefix is an empirical two-output variant observed on 2026-11-07.
+    # Both observed one-gang variants use the same output mapping.
+    "0001": (1, (bytes.fromhex("000101053401"), bytes.fromhex("000101043400"))),
+    # These are distinct empirical two-output variants, not generalized masks.
     # Bytes 3..5 have no established semantic meaning; do not mask them generally.
-    "0002": (2, (bytes.fromhex("000203053401"), bytes.fromhex("000203042e00"))),
+    "0002": (
+        2,
+        (
+            bytes.fromhex("000203053401"),
+            bytes.fromhex("000203042e00"),
+            bytes.fromhex("000203053400"),
+        ),
+    ),
 }
 
 

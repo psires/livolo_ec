@@ -34,9 +34,9 @@ Zigbee2MQTT.
 | Home Assistant | Livolo EC daemon app on HA OS, plus the native integration | HA switches, dashboards and automations; optional app Web UI |
 | HA Container with an external daemon | Standalone `livolod` plus the native integration | The same HA experience, connecting to the daemon over your LAN |
 
-Software distribution and HA integration **0.5.0** include one-button automatic
+Software distribution and HA integration **0.5.3** include one-button automatic
 pairing, clearer firmware-catalog status, and explicit daemon software versioning.
-The daemon package is **0.14.0**, targeting radio firmware compatibility **0.13**.
+The daemon package is **0.14.2**, targeting radio firmware compatibility **0.13**.
 This is a **software-only release**: it includes no firmware payloads and adds no
 physical-radio qualification. See [releases](https://github.com/psires/livolo_ec/releases)
 and [versioning](docs/VERSIONING.md).
@@ -78,7 +78,7 @@ Linux x86-64 or an installation without Docker, use the
    mkdir livolo-ec
    cd livolo-ec
    curl --fail --location \
-     https://raw.githubusercontent.com/psires/livolo_ec/standalone-0.5.0/host/docker/config.example.json \
+     https://raw.githubusercontent.com/psires/livolo_ec/standalone-0.5.3/host/docker/config.example.json \
      --output config.json
    ```
 
@@ -111,7 +111,7 @@ Linux x86-64 or an installation without Docker, use the
      --mount "type=bind,src=$PWD/data,dst=/var/lib/livolod" \
      --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \
      --cap-drop ALL --security-opt no-new-privileges:true \
-     ghcr.io/psires/livolod:0.5.0
+     ghcr.io/psires/livolod:0.5.3
    docker logs --tail=50 livolod
    ```
 

@@ -3,3 +3,6 @@ pytest-homeassistant-custom-component==0.13.375
 black==24.8.0
 pyserial==3.5
 paho-mqtt==2.1.0
+
+# The pinned HA pytest plugin patches habluetooth.util.recover_adapter.
+habluetooth==9.0.0

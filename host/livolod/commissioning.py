@@ -33,6 +33,7 @@ class Commissioning:
         self.tx_started = None
         self.tx_confirmed = False
         self.buffered_report = False
+        self.buffered_received = None
         row = service.store.db.execute(
             "SELECT value FROM meta WHERE key='commissioning_session'"
         ).fetchone()
@@ -54,6 +55,7 @@ class Commissioning:
         return dict(
             self.state,
             observations=deepcopy(self.state.get("observations", [])),
+            transmission=deepcopy(self.state.get("transmission")),
             seconds_remaining=(
                 max(0, int(self.deadline - time.monotonic())) if self.active else 0
             ),
@@ -75,13 +77,19 @@ class Commissioning:
                 device=self.state["device"],
                 registered=self.state["registered"],
                 error=self.state["error"],
+                **(
+                    {"transmission": deepcopy(self.state["transmission"])}
+                    if self.state.get("transmission")
+                    else {}
+                ),
             )
 
-    def start(self, request_id, seconds):
+    def start(self, request_id, seconds, re_pair_device=None):
         """Open a fresh evidence window; callers have already journaled the request.
 
         @param request_id Stable command and session identifier.
         @param seconds Validated total duration, including registry reconciliation.
+        @param re_pair_device Optional existing device selected for explicit re-pair.
         @return Initial durable listening result or rejected busy/offline result.
         """
         service = self.service
@@ -105,6 +113,7 @@ class Commissioning:
         self.conflicts = set()
         self.tx_started = None
         self.tx_confirmed = self.buffered_report = False
+        self.buffered_received = None
         self.expected_reconfigure = self.awaiting_restore = False
         self.state = dict(
             session_id=request_id,
@@ -117,7 +126,30 @@ class Commissioning:
             registered=False,
             error=None,
             observations=[],
+            transmission=dict(
+                admission_scheduled=0,
+                uart_attempts=0,
+                tx_ok=0,
+                channel_busy=0,
+                uncertain_failures=0,
+                confirmation_valid=0,
+                confirmation_pre_tx=0,
+                confirmation_foreign=0,
+                confirmation_rejected=0,
+                definite_rejections=0,
+                unresolved_attempts=0,
+                confirmation_status="pending",
+                first_attempt_ms=None,
+                last_attempt_ms=None,
+                first_tx_ok_ms=None,
+                confirmation_ms=None,
+                target_announcements=0,
+                first_announcement_ms=None,
+                last_announcement_ms=None,
+            ),
         )
+        if re_pair_device is not None:
+            self.state["re_pair_device"] = re_pair_device
         return self.save()
 
     def cancel(self, request_id, session_id):
@@ -153,6 +185,8 @@ class Commissioning:
         """
         if not self.active:
             return
+        if self.state.get("transmission") and status != "confirmed":
+            self.state["transmission"]["confirmation_status"] = "missing"
         self.state.update(status=status, error=error)
         self.expected_reconfigure = self.awaiting_restore = False
         pair = self.service.pairing
@@ -180,8 +214,25 @@ class Commissioning:
         profile = pairing_profile(packet, gateway=service.config.gateway)
         if profile is None or packet.source == service.config.gateway:
             return
-        if packet.source in service.devices and packet.source != self.state["device"]:
-            return
+        if packet.source == (
+            self.state.get("re_pair_device") or self.state.get("device")
+        ):
+            self.transmission_event(
+                "target_announcements",
+                "first_announcement_ms",
+                "last_announcement_ms",
+                event_time=received,
+            )
+        target = self.state.get("re_pair_device")
+        ignored = (target is not None and packet.source != target) or (
+            target is None
+            and packet.source in service.devices
+            and packet.source != self.state["device"]
+        )
+        if ignored:
+            profile = dict(
+                profile, reason="other_device" if target else "already_registered"
+            )
         if packet.source not in self.signatures and len(self.signatures) >= 256:
             self.finish("conflict", "too_many_devices")
             return
@@ -216,8 +267,15 @@ class Commissioning:
             if old is not None:
                 observations.remove(old)
             observations.append(observation)
-            del observations[:-8]
+            while len(observations) > 8:
+                remove = next(
+                    (item for item in observations if item["device"] != target),
+                    observations[0],
+                )
+                observations.remove(remove)
             self.save()
+        if ignored:
+            return
         if packet.source in self.conflicts and (
             packet.source == self.state["device"] or profile["status"] == "detected"
         ):
@@ -226,18 +284,36 @@ class Commissioning:
         if self.candidate and packet.source == self.state["device"]:
             if profile["signature"] != self.candidate["profile"]["signature"]:
                 self.finish("conflict", "conflicting_pairing_profiles")
+            elif target:
+                self.candidate["packet"] = packet
             return
-        if packet.source in service.devices or profile["status"] != "detected":
+        if target:
+            device = service.devices[target]
+            if profile["suffix"] != device.suffix or (
+                profile["status"] == "detected" and profile["outputs"] != device.outputs
+            ):
+                self.finish("conflict", "profile_mismatch")
+                return
+        if (packet.source in service.devices and target is None) or profile[
+            "status"
+        ] != "detected":
             return
         if self.state["status"] != "listening":
             return
         if self.candidate:
             self.finish("conflict", "multiple_devices")
             return
-        self.candidate = dict(profile=profile, collected=now)
+        self.candidate = dict(profile=profile, collected=now, packet=packet)
+        if not target:
+            self.transmission_event(
+                "target_announcements",
+                "first_announcement_ms",
+                "last_announcement_ms",
+                event_time=received,
+            )
         self.state.update(
             device=packet.source,
-            name="Livolo " + packet.source,
+            name=service.devices[target].name if target else "Livolo " + packet.source,
             outputs=profile["outputs"],
             suffix=profile["suffix"],
             profile=profile["profile"],
@@ -250,18 +326,27 @@ class Commissioning:
             return
         now = time.monotonic()
         if now >= self.deadline:
-            self.finish(
-                "expired",
-                (
-                    "confirmation_timeout"
-                    if self.state["registered"]
-                    else (
-                        "unsupported_device_seen"
-                        if self.candidate is None and self.state["observations"]
-                        else "discovery_timeout"
-                    )
-                ),
-            )
+            target = self.state.get("re_pair_device")
+            observations = self.state["observations"]
+            if self.state["status"] in ("registering", "pairing"):
+                error = "confirmation_timeout"
+            elif self.candidate is not None:
+                error = "collection_timeout"
+            elif target:
+                error = (
+                    "unsupported_device_seen"
+                    if target in self.signatures
+                    else "target_timeout"
+                )
+            elif observations and all(
+                o["reason"] == "already_registered" for o in observations
+            ):
+                error = "already_registered"
+            elif self.candidate is None and observations:
+                error = "unsupported_device_seen"
+            else:
+                error = "discovery_timeout"
+            self.finish("expired", error)
             return
         if (
             self.state["status"] != "listening"
@@ -272,6 +357,16 @@ class Commissioning:
         service = self.service
         if not service.ready or service.session != self.session:
             self.finish("unknown", "radio_session_ended")
+            return
+        if self.state.get("re_pair_device"):
+            self.state["registered"] = True
+            self.begin_pairing()
+            if self.active and service.pairing:
+                service.handle_pairing(
+                    service.pairing["started"],
+                    service.devices[self.state["device"]],
+                    self.candidate["packet"],
+                )
             return
         used = {device.slot for device in service.devices.values()}
         slot = next((n for n in range(service.peer_capacity) if n not in used), None)
@@ -322,6 +417,10 @@ class Commissioning:
             return
         self.awaiting_restore = False
         self.session = self.service.session
+        self.begin_pairing()
+
+    def begin_pairing(self):
+        """Start admission with an already reconciled registered peer."""
         now = time.monotonic()
         self.service.pairing = dict(
             device=self.state["device"],
@@ -336,25 +435,122 @@ class Commissioning:
 
     def begin_transmit(self):
         """Mark the first potentially successful admission send before awaiting UART."""
+        self.transmission_event("uart_attempts", "first_attempt_ms", "last_attempt_ms")
         if not self.tx_confirmed:
             self.tx_started = time.monotonic()
             self.buffered_report = False
+            self.buffered_received = None
 
     def end_transmit(self, sent):
         """Promote buffered evidence only after positive radio transmission completion.
 
         @param sent True only for successful raw SEND, never queue admission or CCA busy.
         """
+        self.transmission_event(
+            "tx_ok" if sent else "channel_busy", "first_tx_ok_ms" if sent else None
+        )
         if not self.active or time.monotonic() >= self.deadline:
             self.tick()
             return
         if sent:
             self.tx_confirmed = True
             if self.buffered_report:
+                self.confirmation_accepted(self.buffered_received)
+                self.state["transmission"]["confirmation_status"] = "confirmed"
                 self.finish("confirmed")
         elif not self.tx_confirmed:
             self.tx_started = None
             self.buffered_report = False
+            self.buffered_received = None
+
+    def transmission_event(self, counter, first=None, last=None, *, event_time=None):
+        """Record bounded session evidence in memory without persisting each packet.
+
+        @param counter Fixed counter key for the observed event.
+        @param first Optional first-event elapsed-time key.
+        @param last Optional last-event elapsed-time key.
+        @param event_time Optional monotonic event time, otherwise processing time.
+        """
+        if not self.active or not self.state.get("transmission"):
+            return
+        data = self.state["transmission"]
+        data[counter] = min(65535, data[counter] + 1)
+        data["unresolved_attempts"] = max(
+            0,
+            data["uart_attempts"]
+            - data["tx_ok"]
+            - data["channel_busy"]
+            - data["definite_rejections"]
+            - data["uncertain_failures"],
+        )
+        elapsed = max(
+            0,
+            min(
+                120000,
+                int(
+                    (
+                        (time.monotonic() if event_time is None else event_time)
+                        - self.started
+                    )
+                    * 1000
+                ),
+            ),
+        )
+        if first:
+            data[first] = elapsed if data[first] is None else min(data[first], elapsed)
+        if last:
+            data[last] = elapsed if data[last] is None else max(data[last], elapsed)
+
+    def transmission_failure(self, error):
+        """Record a definite pre-send rejection or an uncertain radio outcome.
+
+        @param error Transport or firmware exception from this attempt.
+        """
+        from .uart import CommandError
+
+        definite = isinstance(error, CommandError) and str(error) in (
+            "ERR SESSION",
+            "ERR DISARMED",
+            "ERR FRAME_POLICY",
+            "ERR NOT_CONFIGURED",
+            "ERR HEX",
+            "ERR TX -1",
+        )
+        self.transmission_event(
+            "definite_rejections" if definite else "uncertain_failures"
+        )
+
+    def confirmation_accepted(self, received):
+        """Record the accepted report by its UART arrival time.
+
+        @param received Monotonic time when the qualifying report arrived.
+        """
+        self.transmission_event("confirmation_valid")
+        self.state["transmission"]["confirmation_ms"] = max(
+            0, min(120000, round((received - self.started) * 1000))
+        )
+
+    def filtered_report(self, packet, received):
+        """Count target reports excluded by the existing service identity gates.
+
+        @param packet Decoded report rejected by the normal service filter.
+        @param received Monotonic receive timestamp.
+        """
+        if (
+            not self.active
+            or self.state["status"] != "pairing"
+            or packet.opcode != 5
+            or packet.source != self.state["device"]
+            or self.service.session != self.session
+            or not self.started <= received <= time.monotonic() < self.deadline
+        ):
+            return
+        if self.tx_started is None or received < self.tx_started:
+            self.transmission_event("confirmation_pre_tx")
+        elif packet.destination != self.service.config.gateway:
+            self.transmission_event("confirmation_foreign")
+        else:
+            self.transmission_event("confirmation_rejected")
 
     def report(self, packet, received):
         """Confirm only a fresh addressed state report following our admission TX.
@@ -362,6 +558,25 @@ class Commissioning:
         @param packet Checksum-validated native packet, not retained query data.
         @param received Monotonic UART arrival timestamp.
         """
+        if (
+            not self.active
+            or self.state["status"] != "pairing"
+            or packet.opcode != 5
+            or self.service.session != self.session
+            or not self.started <= received <= time.monotonic() < self.deadline
+        ):
+            return
+        if packet.source != self.state["device"]:
+            return
+        if self.tx_started is None or received < self.tx_started:
+            self.transmission_event("confirmation_pre_tx")
+            return
+        if (
+            packet.tag != self.service.config.tag
+            or packet.destination != self.service.config.gateway
+        ):
+            self.transmission_event("confirmation_foreign")
+            return
         if (
             not self.active
             or self.state["status"] != "pairing"
@@ -378,14 +593,20 @@ class Commissioning:
             or len(packet.data) != 8
             or packet.data[:2] != b"\x01\x00"
         ):
+            self.transmission_event("confirmation_rejected")
             return
         mask = (1 << self.state["outputs"]) - 1
         if packet.data[2] & ~mask or packet.data[3] & ~mask:
+            self.transmission_event("confirmation_rejected")
             return
         if self.tx_confirmed:
+            self.confirmation_accepted(received)
+            self.state["transmission"]["confirmation_status"] = "confirmed"
             self.finish("confirmed")
         else:
             self.buffered_report = True
+            if self.buffered_received is None:
+                self.buffered_received = received
 
     async def watch(self):
         """Keep expiry active even while the radio is offline or reconciling."""

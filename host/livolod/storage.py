@@ -219,6 +219,25 @@ class Store:
         result["updated"] = updated
         return result
 
+    def unresolved_set(self, device, current):
+        """Check the latest consequential SET beyond the dashboard history limit.
+
+        @param device Registered switch being addressed.
+        @param current Request ID of the new pending operation to exclude.
+        @return True when an earlier output command still needs reconciliation.
+        """
+        for request, result in self.db.execute(
+            "SELECT request,result FROM commands WHERE id != ? ORDER BY rowid DESC",
+            (current,),
+        ):
+            data = json.loads(request)
+            if data.get("action") != "set" or data.get("device") != device:
+                continue
+            status = json.loads(result)["status"]
+            if status not in ("busy", "rejected"):
+                return status != "confirmed"
+        return False
+
     def recent_results(self):
         """Provide a bounded command history for the activity view.
 

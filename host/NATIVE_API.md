@@ -205,8 +205,8 @@ endpoint:
 {"action":"commission","payload":{"request_id":"pair-1","seconds":120}}
 ```
 
-`seconds` is an integer from 10 through 120, default 120. No device ID or profile
-override is accepted. The start request ID is the session ID. Acceptance returns
+`seconds` is an integer from 10 through 120, default 120. No profile override
+is accepted. The start request ID is the session ID. Acceptance returns
 `status: "listening"`, not success. Duplicate requests retrieve the durable result
 without extending the window. Web equivalents are CSRF-protected
 `POST /api/commission` and `/api/commission_cancel` with the payload alone.
@@ -240,7 +240,7 @@ session to `unknown` and does not resume it. The full original command result is
 available through `GET /api/v1/commands/{request_id}` and includes `session_id`,
 `device`, `registered`, and `error`. Snapshot metadata remains authoritative.
 
-Only supported unregistered native announcements received after explicit start
+For new devices, only supported unregistered native announcements received after explicit start
 in the owned radio session are eligible. A one-second collection period rejects
 multiple eligible identities or conflicting signatures for the same identity.
 Cached discoveries and retained query reports cannot enroll devices. One session
@@ -248,6 +248,66 @@ can add one device. Registration allocates a free radio-supported slot, preserve
 existing identities/state and briefly reconciles the disarmed peer table. The
 session survives only this intentional reconciliation; unexpected radio loss
 ends it as `unknown`. The total deadline includes setup and never extends.
+
+A known device announcing during new-device discovery produces an
+`already_registered` observation. Listening continues for new devices.
+If only known devices announce, the session expires with `already_registered`.
+
+### Pairing transmission diagnostics
+
+New sessions include an optional `transmission` summary. Read it in the
+commissioning snapshot while pairing, or look up the original commissioning
+request ID after the session ends. Starting another session replaces the
+snapshot. The previous terminal summary remains in the command ledger.
+Counters update in memory and persist at session transitions. A process
+interruption can lose observations since the last save.
+
+| Field | Meaning |
+| --- | --- |
+| `target_announcements` | Eligible announcements seen for the selected switch |
+| `admission_scheduled` | Individual registration replies (opcode `fa`) queued |
+| `uart_attempts` | Logical admission SEND requests, including channel-busy retries |
+| `tx_ok` | Requests for which the radio returned `OK TX 0` |
+| `channel_busy` | Attempts the radio declined because the channel was busy |
+| `definite_rejections` | Known pre-transmission rejections |
+| `uncertain_failures` | Failures with unknown transmission outcome |
+| `unresolved_attempts` | Requests without a settled outcome at the time of the snapshot or session close |
+| `confirmation_pre_tx`, `confirmation_foreign`, `confirmation_rejected` | Reports that cannot establish confirmation because of timing, addressing or validation |
+| `confirmation_valid`, `confirmation_status` | Accepted report count and current outcome (`pending`, `confirmed` or `missing`) |
+
+Times ending in `_ms` are elapsed milliseconds since the window opened.
+Missing times are null. Compare `first_announcement_ms` and
+`last_announcement_ms` with `first_attempt_ms`, `last_attempt_ms`,
+`first_tx_ok_ms` and `confirmation_ms`. A buffered report can arrive before
+the radio returns its successful SEND result. Same-request serial retries
+do not increase the logical attempt count. A successful transmission alone
+cannot establish that the switch received or accepted the reply.
+
+### Re-pair an existing switch
+
+When the snapshot advertises `re_pair_supported: true`, an explicit selection
+can open a window for one registered switch, including an offline switch.
+
+```json
+{"action":"commission","payload":{"request_id":"retry-1","seconds":120,"re_pair_device":"46715621"}}
+```
+
+The optional `re_pair_device` is an eight-character lowercase hexadecimal
+registry ID. The session reports this target separately from the detected
+`device`. An invalid or unknown target is rejected. Never fall back to a
+new-device request. Other IDs produce `other_device` observations and cannot
+be selected. A fresh supported announcement must match the saved suffix and
+output count. A different supported profile causes `profile_mismatch`.
+The existing peer slot, name and output configuration are reused without
+rebuilding the registry. The normal confirmation and cancellation rules apply.
+
+`target_timeout` means the selected switch never announced. If it announced
+an unknown signature, the result is `unsupported_device_seen`. A supported
+announcement too late to complete collection yields `collection_timeout`.
+`confirmation_timeout` means the selected device did not confirm before the
+deadline. While listening, use `re_pair_device` to identify the existing
+target. The session's `registered` flag describes progress through admission,
+not whether the target was already in the registry before this session.
 
 `registered: true` only means the registry was persisted. `confirmed` requires a
 checksum-valid native state report from the selected ID and profile, addressed

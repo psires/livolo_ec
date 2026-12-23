@@ -331,7 +331,9 @@ class Service:
             if action == "commission_cancel":
                 return self.commissioning.cancel(request_id, values["session_id"])
             if action == "commission":
-                return self.commissioning.start(request_id, values["seconds"])
+                return self.commissioning.start(
+                    request_id, values["seconds"], values.get("re_pair_device")
+                )
             if self.commissioning.active and action != "snapshot":
                 return self.result(request_id, "rejected", error="commissioning_active")
             if action in ("add", "rename", "remove"):
@@ -410,6 +412,7 @@ class Service:
             "mqtt": self.mqtt_summary(),
             "firmware_update": self.firmware_update_snapshot(),
             "commissioning_supported": True,
+            "re_pair_supported": True,
             "commissioning": self.commissioning.snapshot(),
         }
 
@@ -677,9 +680,21 @@ class Service:
         """
         request = dict(request)
         if action == "commission":
-            if set(request) - {"request_id", "seconds"}:
+            if set(request) - {"request_id", "seconds", "re_pair_device"}:
                 raise ValueError("Unknown commissioning fields")
-            return {"seconds": integer(request.get("seconds", 120), 10, 120, "seconds")}
+            values = {
+                "seconds": integer(request.get("seconds", 120), 10, 120, "seconds")
+            }
+            if "re_pair_device" in request:
+                target = request["re_pair_device"]
+                if not isinstance(target, str) or not re.fullmatch(
+                    r"[0-9a-f]{8}", target
+                ):
+                    raise ValueError("Invalid re_pair_device")
+                if target not in self.devices:
+                    raise ValueError("Unknown re_pair_device")
+                values["re_pair_device"] = target
+            return values
         if action == "commission_cancel":
             session_id = request.get("session_id")
             if (
@@ -1000,6 +1015,7 @@ class Service:
         phase_query=False,
         before_send=None,
         after_send=None,
+        on_uncertain=None,
     ):
         """Submit a frame with bounded retries only for definite channel-busy non-sends.
 
@@ -1009,6 +1025,7 @@ class Service:
         @param phase_query Use guarded query phase stamping instead of raw SEND.
         @param before_send Optional callback immediately before each actual UART send.
         @param after_send Optional callback receiving successful TX or definite non-send.
+        @param on_uncertain Optional callback for an attempt with uncertain outcome.
         @return True after submission, or False if busy or no longer needed.
         """
         # CCA busy is a definite non-send. Other TX failures have uncertain RF outcome.
@@ -1046,11 +1063,17 @@ class Service:
                             self.phase_client.last_tx
                         )
                 if not busy:
+                    if on_uncertain:
+                        on_uncertain(error)
                     raise LinkError(str(error)) from error
                 if after_send:
                     after_send(False)
                 if attempt < 3:
                     await asyncio.sleep(0.025 * (attempt + 1))
+            except BaseException as error:
+                if on_uncertain:
+                    on_uncertain(error)
+                raise
         return False
 
     async def emit_heartbeat(self, only_if_due=False):
@@ -1219,15 +1242,43 @@ class Service:
                         if not current_pair():
                             continue
                         admission = pair.get("commissioning") and opcode == 0xFA
+
+                        def active_commissioning():
+                            """Fence late UART results from any replacement session."""
+                            state = self.commissioning.state
+                            return bool(
+                                state
+                                and self.commissioning.active
+                                and state["session_id"] == pair["request_id"]
+                            )
+
+                        def admission_started():
+                            """Record an attempt only for the original active session."""
+                            if active_commissioning():
+                                self.commissioning.begin_transmit()
+
+                        def admission_finished(sent):
+                            """Record a settled attempt only for the original session.
+
+                            @param sent Whether the adapter confirmed the send.
+                            """
+                            if active_commissioning():
+                                self.commissioning.end_transmit(sent)
+
+                        def admission_failed(error):
+                            """Record a failed attempt only for the original session.
+
+                            @param error Transport or firmware exception.
+                            """
+                            if active_commissioning():
+                                self.commissioning.transmission_failure(error)
+
                         await self._transmit(
                             raw,
                             still_needed=current_pair,
-                            before_send=(
-                                self.commissioning.begin_transmit if admission else None
-                            ),
-                            after_send=(
-                                self.commissioning.end_transmit if admission else None
-                            ),
+                            before_send=admission_started if admission else None,
+                            after_send=admission_finished if admission else None,
+                            on_uncertain=admission_failed if admission else None,
                         )
             self.publish_availability()
             await asyncio.sleep(0.05)
@@ -1280,6 +1331,8 @@ class Service:
             or packet.suffix != device.suffix
             or packet.destination not in (self.config.gateway, "ffffffff")
         ):
+            if not retained:
+                self.commissioning.filtered_report(packet, received)
             return
         if not retained:
             self.handle_pairing(received, device, packet)
@@ -1390,6 +1443,8 @@ class Service:
                 (1.4, 0xAC, bytes(7) + b"\x01"),
             ):
                 heapq.heappush(self.schedule, (received + delay, opcode, data))
+                if pair.get("commissioning") and opcode == 0xFA:
+                    self.commissioning.transmission_event("admission_scheduled")
             pair["next_attempt"] = received + 5
 
     def finish_pairing(self, status, error=None):
@@ -1414,8 +1469,11 @@ class Service:
         self.schedule.clear()
         self.snapshot()
 
-    async def command_worker(self):
-        """Execute queued radio work only while its original session and deadline remain valid."""
+    async def command_worker(self, *, once=False):
+        """Execute queued work only during its original radio session.
+
+        @param once Stop after one request in the isolated relay service.
+        """
         while True:
             queued, session, request_id, action, values = await self.commands.get()
             if (
@@ -1428,6 +1486,8 @@ class Service:
                     "rejected",
                     error="command expired or radio session changed",
                 )
+                if once:
+                    return
                 continue
             self.command_inflight = request_id
             try:
@@ -1470,6 +1530,8 @@ class Service:
                 raise
             finally:
                 self.command_inflight = None
+            if once:
+                return
 
     async def refresh_state(self, request_id, device):
         """Retry read-only query pairs until fresh state or bounded exhaustion.

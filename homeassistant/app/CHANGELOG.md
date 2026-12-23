@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.3
+
+- Update to daemon 0.14.2 with targeted re-pairing, pairing diagnostics and
+  additional one- and two-gang switch signatures.
+- Keep radio compatibility 0.13 and existing local catalogs. No radio firmware
+  is supplied. Dynamic routing stays outside normal app operation.
+
 ## 0.5.1
 
 - Recognize the additional observed two-gang pairing payload while retaining

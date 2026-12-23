@@ -161,6 +161,12 @@ class LivoloOptionsFlow(OptionsFlow):
 
     def _client(self):
         """Use the configured daemon without owning an HTTP session."""
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        transport = getattr(coordinator, "transport", None)
+        if coordinator is not None and (
+            transport is None or not transport.session.closed
+        ):
+            return coordinator.client
         data = self.config_entry.data
         return Client(
             async_get_clientsession(self.hass), data[CONF_URL], data[CONF_TOKEN]
@@ -213,6 +219,13 @@ class LivoloOptionsFlow(OptionsFlow):
         @param user_input Unused menu input.
         """
         actions = ["pair_new", "refresh", "forget", "firmware_preflight", "settings"]
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        if coordinator and coordinator.commissioning.re_pair_supported:
+            actions.insert(1, "re_pair")
+        if coordinator and (
+            coordinator.commissioning.summary or coordinator.commissioning.pending
+        ):
+            actions.insert(1, "pairing_status")
         if self._development_enabled():
             actions.append("development")
         return self.async_show_menu(step_id="init", menu_options=actions)
@@ -304,6 +317,58 @@ class LivoloOptionsFlow(OptionsFlow):
             description_placeholders={"detail": detail},
         )
 
+    async def async_step_re_pair(self, user_input=None):
+        """Select a registered device and explicitly start one re-pair session.
+
+        @param user_input Selected device ID, or None to display the selector.
+        """
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        manager = coordinator.commissioning if coordinator else None
+        errors = {}
+        detail = ""
+        devices = coordinator.data.get("devices", []) if coordinator else []
+        choices = [
+            selector.SelectOptionDict(
+                value=device["id"],
+                label=f"{device.get('name') or 'Livolo'} ({device['id']})",
+            )
+            for device in devices
+            if isinstance(device.get("id"), str)
+            and re.fullmatch(r"[0-9a-f]{8}", device["id"])
+        ]
+        if not manager:
+            errors["base"] = "cannot_connect"
+        elif not manager.re_pair_supported:
+            errors["base"] = "re_pair_unsupported"
+        elif manager.active or manager.pending:
+            return await self.async_step_pairing_status()
+        elif user_input is not None:
+            try:
+                device = user_input.get("device")
+                if not isinstance(device, str) or not any(
+                    option["value"] == device for option in choices
+                ):
+                    raise HomeAssistantError("Select a registered device.")
+                await manager.act(re_pair_device=device)
+                return await self.async_step_pairing_status()
+            except HomeAssistantError as error:
+                errors["base"] = "commissioning_failed"
+                detail = str(error)
+        return self.async_show_form(
+            step_id="re_pair",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("device"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=choices, mode=selector.SelectSelectorMode.DROPDOWN
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+            description_placeholders={"detail": detail},
+        )
+
     async def async_step_pairing_status(self, user_input=None):
         """Display the same session as the gateway controls, with explicit cancellation.
 
@@ -349,9 +414,15 @@ class LivoloOptionsFlow(OptionsFlow):
                 or details.get("session_id")
                 or "None",
                 "remaining": str(details.get("seconds_remaining", 0)),
-                "device": details.get("device") or "Not detected",
+                "device": details.get("device")
+                or details.get("re_pair_device")
+                or "Not detected",
                 "outputs": str(details.get("outputs") or "Not detected"),
-                "registered": "Yes" if details.get("registered") else "No",
+                "registered": (
+                    "Existing device retained"
+                    if details.get("re_pair_device")
+                    else "Yes" if details.get("registered") else "No"
+                ),
                 "reason": details.get("reason")
                 or (
                     "Still in progress; no session error reported."
@@ -583,10 +654,7 @@ class LivoloOptionsFlow(OptionsFlow):
             return blocked
         errors = {}
         if user_input is not None:
-            data = self.config_entry.data
-            client = Client(
-                async_get_clientsession(self.hass), data[CONF_URL], data[CONF_TOKEN]
-            )
+            client = self._client()
             payload = dict(user_input)
             if step == "forget":
                 if not payload.pop("confirm", False):

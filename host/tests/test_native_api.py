@@ -62,6 +62,7 @@ class NativeAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "listening")
         status, snapshot = await self.get("/api/v1/snapshot")
         self.assertIs(snapshot["data"]["commissioning_supported"], True)
+        self.assertIs(snapshot["data"]["re_pair_supported"], True)
         self.assertEqual(
             snapshot["data"]["commissioning"]["session_id"], "native-window"
         )

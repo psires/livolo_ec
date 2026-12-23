@@ -25,11 +25,11 @@ PAIRING_STATES = {
     "registering": "A switch was detected. Its profile is being saved and the radio briefly reconfigured. Pairing is not yet confirmed.",
     "pairing": "The switch is registered. Waiting for its fresh physical confirmation; registration alone is not pairing success.",
     "confirmed": "The daemon confirmed pairing from a fresh native device report.",
-    "expired": "The pairing window expired without confirmation. Any registered device is retained; use advanced targeted pairing to retry it.",
+    "expired": "The pairing window expired without confirmation. Existing registrations remain; check the reason before choosing whether to try again.",
     "cancelled": "The pairing window was closed. Messages already sent cannot be undone; any registered device is retained.",
     "conflict": "Conflicting devices or profiles were observed. Put only the intended supported switch into pairing mode and start a new session.",
     "failed": "The session failed without pairing confirmation. Check the reported reason; any registered device is retained.",
-    "unknown": "The pairing outcome is unknown after an interruption. Inspect the retained device and use advanced targeted pairing if needed. No automatic retry occurs.",
+    "unknown": "The pairing outcome is unknown after an interruption. Inspect the retained device and session before deciding what to do. No automatic retry occurs.",
     "invalid": "The daemon reported an invalid pairing status. No success can be inferred; check the daemon version and connection.",
     "uncertain": "A start request could not be resolved. Do not start another session. Reconnect to read its result or press Cancel pairing to fence that request, even if the daemon has not shown a session yet.",
 }
@@ -37,6 +37,12 @@ PAIRING_REASONS = {
     "unknown_pairing_suffix": "Unsupported switch variant; use advanced manual setup with a verified profile.",
     "unknown_pairing_payload": "Unrecognized pairing signature; use advanced manual setup with a verified profile.",
     "unsupported_device_seen": "Only unsupported announcements were observed. Use advanced manual setup with a verified profile.",
+    "already_registered": "The switch is already registered. Choose Re-pair existing device and select it; no automatic retry was started.",
+    "other_device": "Another switch was observed; only the selected switch can be re-paired.",
+    "profile_mismatch": "The detected switch profile differs from its saved profile. Check the device before proceeding.",
+    "collection_timeout": "The switch was detected too late to finish pairing. Start a new session before putting it in pairing mode.",
+    "target_timeout": "The selected switch was not detected. Put that switch into pairing mode and start a new session only when ready.",
+    "confirmation_timeout": "The switch was detected but did not confirm pairing. Its existing registration remains; inspect the device before another attempt.",
     "discovery_timeout": "No supported new switch was detected before the window expired.",
     "multiple_devices": "Multiple eligible switches were detected. Put only one into pairing mode.",
     "too_many_devices": "Too many devices were detected. Put only one into pairing mode.",
@@ -65,6 +71,7 @@ class LivoloCommissioning:
         self._pending = None
         self._last_active = None
         self._interrupted = None
+        self._known_notices = set()
         self._store = Store(
             coordinator.hass, 1, f"{DOMAIN}.commissioning.{coordinator.entry.entry_id}"
         )
@@ -91,6 +98,11 @@ class LivoloCommissioning:
     def supported(self):
         """Require an explicit capability from the daemon before offering mutations."""
         return self.coordinator.data.get("commissioning_supported") is True
+
+    @property
+    def re_pair_supported(self):
+        """Require the explicit daemon capability before offering re-pairing."""
+        return self.supported and self.coordinator.data.get("re_pair_supported") is True
 
     @property
     def summary(self):
@@ -121,7 +133,11 @@ class LivoloCommissioning:
     def attributes(self):
         """Expose bounded public result details and actionable unsupported-device reasons."""
         summary = self.summary or {}
-        attributes = dict(summary, explanation=PAIRING_STATES[self.status])
+        explanation = PAIRING_STATES[self.status]
+        target = summary.get("re_pair_device")
+        if target and self.status == "listening":
+            explanation = f"Waiting for the selected registered switch {target}. Put only that switch into pairing mode."
+        attributes = dict(summary, explanation=explanation)
         if self._pending:
             attributes["unresolved_request_id"] = self._pending
         if self._interrupted:
@@ -196,10 +212,11 @@ class LivoloCommissioning:
                 }
                 self.coordinator.async_update_listeners()
 
-    async def act(self, cancel=False):
+    async def act(self, cancel=False, re_pair_device=None):
         """Start or cancel once, with durable result recovery and no mutation retry.
 
         @param cancel True closes the current session; False starts one 120-second session.
+        @param re_pair_device Optional registered device ID for explicit re-pairing.
         """
         if self._busy:
             raise HomeAssistantError("A pairing action is already being submitted")
@@ -209,6 +226,19 @@ class LivoloCommissioning:
             raise HomeAssistantError(
                 "Cannot check the current pairing session; no action was submitted"
             ) from error
+        if re_pair_device is not None and (
+            cancel
+            or not self.re_pair_supported
+            or not isinstance(re_pair_device, str)
+            or not re.fullmatch(r"[0-9a-f]{8}", re_pair_device)
+            or not any(
+                device.get("id") == re_pair_device
+                for device in self.coordinator.data.get("devices", [])
+            )
+        ):
+            raise HomeAssistantError(
+                "Re-pairing requires a registered device and a compatible daemon."
+            )
         if not (self.can_cancel if cancel else self.can_start):
             raise HomeAssistantError(
                 "Pairing is unavailable or another session is active. Check Pairing status."
@@ -221,7 +251,14 @@ class LivoloCommissioning:
         if cancel:
             payload["session_id"] = self._pending or self.summary["session_id"]
         else:
+            persistent_notification.async_dismiss(
+                self.coordinator.hass,
+                f"livolo_ec_pairing_{self.coordinator.entry.entry_id}",
+            )
+            self._known_notices.clear()
             payload["seconds"] = 120
+            if re_pair_device is not None:
+                payload["re_pair_device"] = re_pair_device
             self._observed = request_id
         try:
             if not cancel:
@@ -273,11 +310,21 @@ class LivoloCommissioning:
                 )
                 self._last_active = None
                 self._observed = None
+                self._known_notices.clear()
+                persistent_notification.async_dismiss(
+                    self.coordinator.hass,
+                    f"livolo_ec_pairing_{self.coordinator.entry.entry_id}",
+                )
             return
         session_id = summary["session_id"]
         if self._pending == session_id:
             self._resolve_pending()
         if self._last_active and self._last_active["session_id"] != session_id:
+            self._known_notices.clear()
+            persistent_notification.async_dismiss(
+                self.coordinator.hass,
+                f"livolo_ec_pairing_{self.coordinator.entry.entry_id}",
+            )
             self._interrupted = dict(
                 self._last_active,
                 status="unknown",
@@ -290,6 +337,22 @@ class LivoloCommissioning:
         if summary["status"] in COMMISSIONING_ACTIVE:
             self._last_active = summary
             self._observed = session_id
+            if summary["status"] == "listening" and not summary.get("re_pair_device"):
+                for item in summary.get("observations", []):
+                    device = item.get("device")
+                    key = session_id
+                    if (
+                        item.get("reason") == "already_registered"
+                        and device
+                        and key not in self._known_notices
+                    ):
+                        self._known_notices.add(key)
+                        persistent_notification.async_create(
+                            self.coordinator.hass,
+                            f"Switch {device} is already registered. This session is still listening for a new switch. To re-pair this switch, stop this session and choose Re-pair existing device in Livolo EC Configure.",
+                            title="Livolo switch already registered",
+                            notification_id=f"livolo_ec_pairing_{self.coordinator.entry.entry_id}",
+                        )
             return
         self._last_active = None
         if session_id != self._observed:
@@ -302,6 +365,36 @@ class LivoloCommissioning:
                 self.coordinator.hass,
                 self._notify(summary),
                 "Livolo paired device notification",
+            )
+        elif summary["status"] in ("expired", "failed", "conflict", "unknown"):
+            reason = PAIRING_REASONS.get(
+                summary.get("error"), PAIRING_STATES[summary["status"]]
+            )
+            ids = sorted(
+                {
+                    item["device"]
+                    for item in summary.get("observations", [])
+                    if item.get("reason") == "already_registered" and item.get("device")
+                }
+            )
+            target = summary.get("re_pair_device") or summary.get("device")
+            devices = (
+                f" Switch: {target}."
+                if target
+                else (
+                    f" Registered switches observed: {', '.join(ids)}." if ids else ""
+                )
+            )
+            persistent_notification.async_create(
+                self.coordinator.hass,
+                f"{reason}{devices} Open Livolo EC Configure to review Pairing status.",
+                title="Livolo pairing needs attention",
+                notification_id=f"livolo_ec_pairing_{self.coordinator.entry.entry_id}",
+            )
+        elif summary["status"] == "cancelled":
+            persistent_notification.async_dismiss(
+                self.coordinator.hass,
+                f"livolo_ec_pairing_{self.coordinator.entry.entry_id}",
             )
 
     async def _notify(self, summary):
@@ -320,7 +413,8 @@ class LivoloCommissioning:
             if device:
                 break
             await asyncio.sleep(0.05)
-        message = f"Pairing confirmed for Livolo {summary['device']} ({summary['outputs']} output(s))."
+        action = "Re-pairing" if summary.get("re_pair_device") else "Pairing"
+        message = f"{action} confirmed for Livolo {summary['device']} ({summary['outputs']} output(s))."
         if device:
             message += f" [Open device](/config/devices/device/{device.id}). You can rename it and assign an area."
         else:

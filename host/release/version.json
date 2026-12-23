@@ -1,7 +1,7 @@
 {
   "schema": 2,
-  "distribution_version": "0.5.1",
-  "daemon_version": "0.14.1",
+  "distribution_version": "0.5.3",
+  "daemon_version": "0.14.2",
   "firmware_compat_version": "0.13",
-  "client_version": "0.5.1"
+  "client_version": "0.5.3"
 }

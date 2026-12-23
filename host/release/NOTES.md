@@ -1,43 +1,31 @@
-Livolo EC software distribution **0.5.1**, containing daemon **0.14.1** and
-client/integration/app **0.5.1**. Radio compatibility remains **0.13**, native API
-revision **1** and UART protocol **3**. This is an explicitly requested
-software-only maintenance release while dedicated-radio qualification continues.
+Livolo EC 0.5.3 is a software-only maintenance release. It includes daemon
+0.14.2 and client 0.5.3. Radio compatibility stays at 0.13, UART at 3 and
+the native API at 1. No radio payload or bootloader is included.
 
 ### Changes
 
-- Recognize the additional observed two-gang pairing payload `000203042e00CC00`
-  under suffix `0002`. Match only the exact reviewed layout; freshness, conflict,
-  explicit-session and locally addressed confirmation checks remain enforced.
-- Preserve bounded rejection evidence in diagnostics and clarify HA pairing
-  session results. Existing failures cannot gain evidence retroactively.
-- Include the diagnostic and profile fixes previously deployed as private
-  overlays. The owner reported successful pairing after that fix; this is not a
-  new independent output-control or firmware-qualification result.
+- Recognize two additional switch signatures, including a one-gang staircase
+  switch. Each signature uses the existing output model. Multi-way behavior
+  remains unqualified.
+- Re-pair a registered switch from HA by name and ID while retaining its
+  outputs and device record. Inspect pairing progress, transmission results
+  and failed confirmations in the native API.
+- Recover from connection and name resolution failures in HA without
+  replaying commands. The integration isolates network sessions per hub.
+- Dynamic first-hop selection and relay-aware confirmations remain
+  [experimental](https://github.com/psires/livolo_ec/blob/standalone-0.5.3/docs/RELAY_CAPTURE.md).
+  They require a separate, explicitly invoked lab process and a spare TI
+  running 0.14. Normal Web, HA and MQTT controls continue to use direct routing.
 
-### Upgrade and rollback
+### Install or upgrade
 
-Preserve configuration, the authoritative database, network/device identities,
-trusted local catalogs and Docker mounts. Finish active pairing/firmware jobs
-before an operator installs the update. No database-schema or identity migration
-is required. Keep a consistent backup and the previous environment for rollback.
-Existing local compatibility-0.13 catalogs remain usable; the distributed catalog
-is empty. Updating software does not trigger firmware installation.
+Verify the download against SHA256SUMS. For standalone installations, see the
+[Linux guide](https://github.com/psires/livolo_ec/blob/standalone-0.5.3/host/release/README.md).
+The supported standalone and HA app images target Linux ARM64. The AMD64
+preview is separate.
 
-The official image incorporates both temporary daemon overlays; do not reapply
-those old overlay files over 0.14.1. Installing or recreating the app replaces its
-writable container code while preserving mounted data. A rollback to unmodified
-0.5.0 loses the additional profile and diagnostic fixes. HA integration files
-require a Core restart to load updated Python code; entry reload alone is not
-an upgrade. Publication itself performs no live update, restart or pairing.
-
-### Scope and compatibility
-
-No firmware payload, vendor SDK, bootstrap, signing key or USB-identity change
-is included. Firmware 0.14 and distribution 0.6.0 remain separate unpublished
-qualification work. This software-only release does not satisfy the outstanding
-all-board firmware release requirement. Both container products support ARM64;
-AMD64 container support is not claimed. Published artifacts remain immutable.
-
-Download `livolo-ec-0.5.1-standalone.tar.gz` and `SHA256SUMS`, verify the archive,
-and follow the [installation guide](https://github.com/psires/livolo_ec/blob/standalone-0.5.1/host/release/README.md).
-Wheel and source installations are checked on Linux x86-64 and ARM64.
+Finish active pairing and maintenance jobs. Back up configuration, database
+and trusted local catalogs before replacing software. Keep the existing
+mounts and network identity. Run only one daemon on the adapter. Retain the
+previous software and backup for rollback. The shipped catalog remains empty.
+Software installation does not flash a radio.

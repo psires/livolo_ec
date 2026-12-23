@@ -96,6 +96,226 @@ class CommissioningTests(unittest.TestCase):
         fields.update(changes)
         return announcement(**fields)
 
+    def test_explicit_repair_preserves_registry_and_schedules_single_announcement(self):
+        """One fresh announcement schedules admission without allocating a peer."""
+        device = Device("66780945", "Original", 4, 1, "0001")
+        self.store.replace_devices((device,))
+        self.service.devices = {device.id: device}
+        self.service.peer_capacity = 0
+        before = self.store.devices(())
+        self.assertEqual(self.start(re_pair_device=device.id)["status"], "listening")
+        self.receive(announcement(device="12345678"))
+        self.assertEqual(
+            self.manager.snapshot()["observations"][0]["reason"], "other_device"
+        )
+        self.receive()
+        self.clock.return_value += 1
+        self.manager.tick()
+        self.assertEqual(self.manager.state["status"], "pairing")
+        self.assertEqual(len(self.service.schedule), 5)
+        self.assertEqual(
+            self.service.schedule[0][1:], (0xFA, bytes.fromhex("0100010105340104"))
+        )
+        self.assertEqual(self.store.devices(()), before)
+        self.assertFalse(self.service.reconfigure.is_set())
+        self.manager.begin_transmit()
+        self.manager.report(decode(self.state_report()), self.clock.return_value)
+        self.assertEqual(self.manager.state["status"], "pairing")
+        self.manager.end_transmit(True)
+        self.assertEqual(self.manager.state["status"], "confirmed")
+        self.assertEqual(self.store.devices(()), before)
+
+    def test_repair_validation_expiry_and_registered_observation(self):
+        """Unknown targets fail closed and existing peers are never auto-admitted."""
+        device = Device("66780945", "Original", 1, 1, "0001")
+        self.store.replace_devices((device,))
+        self.service.devices = {device.id: device}
+        for value in (None, "66780945AA", "ABCDEF12", "12345678"):
+            self.assertEqual(self.start(re_pair_device=value)["status"], "rejected")
+        self.assertEqual(self.start(seconds=10)["status"], "listening")
+        self.receive()
+        self.assertEqual(
+            self.manager.snapshot()["observations"][0]["reason"], "already_registered"
+        )
+        self.clock.return_value += 10
+        self.manager.tick()
+        self.assertEqual(self.manager.state["error"], "already_registered")
+        self.service.submit(
+            "commission",
+            {"request_id": "target", "seconds": 10, "re_pair_device": device.id},
+        )
+        self.clock.return_value += 10
+        self.manager.tick()
+        self.assertEqual(self.manager.state["error"], "target_timeout")
+
+    def test_repair_mismatch_and_conflicting_target_evidence(self):
+        """Incompatible profiles and contradictory target signatures stop pairing."""
+        device = Device("66780945", "Original", 1, 1, "0001")
+        self.store.replace_devices((device,))
+        self.service.devices = {device.id: device}
+        self.start(re_pair_device=device.id)
+        self.receive(announcement(suffix="0002", body="0002030534004200"))
+        self.assertEqual(self.manager.state["error"], "profile_mismatch")
+        self.service.submit(
+            "commission", {"request_id": "next", "re_pair_device": device.id}
+        )
+        self.receive()
+        self.receive(announcement(body="0001010534000400"))
+        self.assertEqual(self.manager.state["error"], "conflicting_pairing_profiles")
+        self.assertEqual(self.store.devices(()), (device,))
+
+    def test_repair_single_announcement_with_advancing_clock(self):
+        """Admission uses the new pairing start, not an earlier tick timestamp."""
+        from itertools import count
+
+        device = Device("66780945", "Original", 1, 1, "0001")
+        self.store.replace_devices((device,))
+        self.service.devices = {device.id: device}
+        self.start(re_pair_device=device.id)
+        self.receive()
+        clock = count(101.1, 0.01)
+        self.clock.side_effect = lambda: next(clock)
+        self.manager.tick()
+        self.assertEqual(self.manager.state["status"], "pairing")
+        self.assertEqual(len(self.service.schedule), 5)
+        self.assertEqual(self.service.schedule[0][1], 0xFA)
+
+    def test_repair_persistence_and_unsupported_target(self):
+        """A target survives terminal persistence and unsupported evidence times out safely."""
+        device = Device("66780945", "Original", 1, 1, "0001")
+        self.store.replace_devices((device,))
+        self.service.devices = {device.id: device}
+        self.start(seconds=10, re_pair_device=device.id)
+        self.receive(announcement(body="0001010534000400"))
+        self.clock.return_value += 10
+        self.manager.tick()
+        self.assertEqual(self.manager.state["error"], "unsupported_device_seen")
+        restored = Commissioning(self.service)
+        self.assertEqual(restored.snapshot()["re_pair_device"], device.id)
+        self.assertEqual(restored.snapshot()["error"], "unsupported_device_seen")
+        self.assertEqual(self.store.devices(()), (device,))
+
+    def test_repair_target_evidence_survives_observation_limit(self):
+        """Other devices cannot evict an unsupported target from the bounded summary."""
+        device = Device("66780945", "Original", 1, 1, "0001")
+        self.store.replace_devices((device,))
+        self.service.devices = {device.id: device}
+        self.start(seconds=10, re_pair_device=device.id)
+        self.receive(announcement(body="0001010534000400"))
+        for value in range(8):
+            self.receive(announcement(device=f"{value + 1:08x}"))
+        observed = self.manager.snapshot()["observations"]
+        self.assertEqual(len(observed), 8)
+        self.assertTrue(any(item["device"] == device.id for item in observed))
+        self.clock.return_value += 10
+        self.manager.tick()
+        self.assertEqual(self.manager.state["error"], "unsupported_device_seen")
+        self.assertFalse(self.service.schedule)
+
+    def test_transmission_diagnostics_are_bounded_detached_and_durable(self):
+        """Record sends and rejected reports without per-packet database writes."""
+        device = Device("66780945", "Original", 4, 1, "0001")
+        self.store.replace_devices((device,))
+        self.service.devices = {device.id: device}
+        self.start(re_pair_device=device.id)
+        self.receive()
+        self.clock.return_value += 1
+        self.manager.tick()
+        writes = self.store.db.total_changes
+        with patch.object(self.store, "save_state"):
+            self.receive(self.state_report())
+            self.receive(self.state_report(device="12345678"))
+            self.manager.begin_transmit()
+            self.receive(self.state_report(destination="ffffffff"))
+            self.receive(self.state_report(suffix="0002"))
+            self.receive(self.state_report())
+            self.manager.end_transmit(False)
+        self.assertEqual(self.store.db.total_changes, writes)
+        data = self.manager.snapshot()["transmission"]
+        self.assertEqual(data["admission_scheduled"], 2)
+        self.assertEqual(data["target_announcements"], 1)
+        self.assertEqual(data["uart_attempts"], 1)
+        self.assertEqual(data["channel_busy"], 1)
+        self.assertEqual(data["confirmation_pre_tx"], 1)
+        self.assertEqual(data["confirmation_foreign"], 1)
+        self.assertEqual(data["confirmation_rejected"], 1)
+        self.assertEqual(data["confirmation_valid"], 0)
+        self.assertEqual(data["confirmation_status"], "pending")
+        data["uart_attempts"] = 999
+        self.assertEqual(self.manager.snapshot()["transmission"]["uart_attempts"], 1)
+        self.manager.begin_transmit()
+        self.manager.end_transmit(True)
+        self.receive(self.state_report())
+        self.assertEqual(self.manager.state["status"], "confirmed")
+        self.assertEqual(
+            self.manager.state["transmission"]["confirmation_status"], "confirmed"
+        )
+        self.assertEqual(
+            self.service.command_result("start")["transmission"],
+            self.manager.state["transmission"],
+        )
+
+    def test_transmission_uncertain_and_terminal_summary(self):
+        """Uncertain attempts and missing confirmations survive terminal persistence."""
+        self.prepare()
+        self.manager.begin_transmit()
+        self.manager.transmission_failure(LinkError("timeout"))
+        self.manager.finish("unknown", "radio_session_ended")
+        result = self.service.command_result("start")["transmission"]
+        self.assertEqual(result["uart_attempts"], 1)
+        self.assertEqual(result["uncertain_failures"], 1)
+        self.assertEqual(result["confirmation_status"], "missing")
+        restored = Commissioning(self.service)
+        self.assertEqual(restored.snapshot()["transmission"], result)
+
+    def test_confirmation_timestamp_uses_arrival_of_successful_attempt(self):
+        """Discard a busy attempt's buffered report and use actual later arrival."""
+        self.prepare()
+        self.clock.return_value = 102
+        self.manager.begin_transmit()
+        self.clock.return_value = 102.049
+        self.manager.report(decode(self.state_report()), 102.010)
+        self.manager.end_transmit(False)
+        self.clock.return_value = 103
+        self.manager.begin_transmit()
+        self.manager.end_transmit(True)
+        self.clock.return_value = 104
+        self.manager.report(decode(self.state_report()), 103.020)
+        data = self.manager.state["transmission"]
+        self.assertEqual(data["confirmation_valid"], 1)
+        self.assertEqual(data["confirmation_ms"], 3020)
+        self.assertEqual(data["confirmation_status"], "confirmed")
+
+    def test_definite_and_uncertain_admission_failures(self):
+        """Known pre-radio errors stay distinct from uncertain transport failures."""
+        self.prepare()
+        for error in (
+            "ERR SESSION",
+            "ERR DISARMED",
+            "ERR FRAME_POLICY",
+            "ERR NOT_CONFIGURED",
+            "ERR HEX",
+            "ERR TX -1",
+        ):
+            self.manager.begin_transmit()
+            self.manager.transmission_failure(CommandError(error))
+        self.manager.begin_transmit()
+        self.manager.transmission_failure(LinkError("timeout"))
+        data = self.manager.snapshot()["transmission"]
+        self.assertEqual(data["definite_rejections"], 6)
+        self.assertEqual(data["uncertain_failures"], 1)
+        self.assertEqual(data["unresolved_attempts"], 0)
+
+    def test_candidate_at_deadline_reports_collection_timeout(self):
+        """A supported candidate too late for collection is not called unsupported."""
+        self.start(seconds=10)
+        self.clock.return_value += 9.5
+        self.receive()
+        self.clock.return_value += 0.5
+        self.manager.tick()
+        self.assertEqual(self.manager.state["error"], "collection_timeout")
+        self.assertFalse(self.service.devices)
+
     def test_explicit_fresh_window_and_duplicate_request(self):
         """Cached and retained announcements cannot enroll; duplicate starts cannot extend."""
         self.receive()
@@ -156,7 +376,7 @@ class CommissioningTests(unittest.TestCase):
     def test_unknown_evidence_survives_expiry_and_reopened_database(self):
         """Exact unknown bytes survive terminal persistence without becoming a profile."""
         self.start(seconds=10)
-        payload = "0002030534007f00"
+        payload = "0002030534027f00"
         self.receive(announcement(suffix="0002", body=payload))
         observation = self.manager.snapshot()["observations"][0]
         self.assertEqual(
@@ -312,10 +532,29 @@ class CommissioningTests(unittest.TestCase):
         self.assertEqual(len(self.manager.state["observations"]), 2)
         self.assertFalse(self.service.devices)
 
+    def test_one_output_variants_conflict_in_both_arrival_orders(self):
+        """Distinct one-output signatures conflict regardless of arrival order."""
+        for index, bodies in enumerate(
+            (
+                ("0001010434001a00", "0001010534010400"),
+                ("0001010534010400", "0001010434001a00"),
+            )
+        ):
+            self.service.submit("commission", {"request_id": f"one-variant-{index}"})
+            for body in bodies:
+                self.receive(announcement(suffix="0001", body=body))
+            self.assertEqual(self.manager.state["status"], "conflict")
+            self.assertEqual(
+                self.manager.state["error"], "conflicting_pairing_profiles"
+            )
+            self.assertFalse(self.service.devices)
+
     def test_two_output_variants_conflict_in_both_arrival_orders(self):
         """Two individually recognized layouts cannot silently replace one another."""
-        bodies = ("0002030534010400", "000203042e003000")
-        for index, order in enumerate((bodies, bodies[::-1])):
+        from itertools import permutations
+
+        bodies = ("0002030534010400", "000203042e003000", "0002030534004200")
+        for index, order in enumerate(permutations(bodies, 2)):
             self.service.submit("commission", {"request_id": f"variants-{index}"})
             for body in order:
                 self.receive(announcement(suffix="0002", body=body))
@@ -765,21 +1004,36 @@ class CommissioningIntegrationTests(unittest.IsolatedAsyncioTestCase):
         """The one-gang captured profile completes the same real service lifecycle."""
         await self.lifecycle("0001", "0001010534010400")
 
+    async def test_new_one_output_variant_synthetic_lifecycle(self):
+        """The synthetic signature completes admission and fresh confirmation."""
+        await self.lifecycle("0001", "0001010434001a00")
+
     async def test_empirical_two_output_variant_synthetic_lifecycle(self):
         """Synthetic envelope/report proves software lifecycle only, not live device qualification."""
         await self.lifecycle("0002", "000203042e003000")
 
-    async def lifecycle(self, suffix, body):
+    async def test_new_two_output_variant_synthetic_lifecycle(self):
+        """The exact new profile completes admission, acknowledgment and confirmation."""
+        await self.lifecycle("0002", "0002030534004200")
+
+    async def test_repair_single_announcement_real_service(self):
+        """Existing slot receives admission and fresh confirmation without reconnect."""
+        await self.lifecycle("0002", "0002030534004200", repair=True)
+
+    async def lifecycle(self, suffix, body, repair=False):
         """Exercise one exact profile from discovery through disarmed peer setup and RX.
 
         @param suffix Captured device profile suffix.
         @param body Observed payload in a synthetic native pairing envelope.
+        @param repair Exercise the existing-peer path without registry reconciliation.
         """
         with tempfile.TemporaryDirectory() as directory:
             config = replace(
                 load(Path(__file__).parents[1] / "config.example.json"),
                 database=directory + "/state.db",
-                devices=(),
+                devices=(
+                    (Device("66780945", "Original", 4, 2, suffix),) if repair else ()
+                ),
                 mqtt={"enabled": False},
             )
             store = Store(config.database, "test")
@@ -811,25 +1065,36 @@ class CommissioningIntegrationTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await until(lambda: service.ready)
                 self.assertEqual(
-                    service.submit("commission", {"request_id": "whole"})["status"],
+                    service.submit(
+                        "commission",
+                        dict(
+                            request_id="whole",
+                            **({"re_pair_device": "66780945"} if repair else {}),
+                        ),
+                    )["status"],
                     "listening",
                 )
                 raw = announcement(suffix=suffix, body=body)
                 radios[-1].events.put_nowait(
                     (time.monotonic(), f"RX 1 0 -42 99 {len(raw)} {raw.hex()}")
                 )
-                await until(lambda: len(radios) == 2 and service.ready)
+                await until(lambda: service.commissioning.state["status"] == "pairing")
                 self.assertEqual(service.commissioning.state["status"], "pairing")
                 # ARM emits a same-tag report, which must not confirm before FA.
                 await asyncio.sleep(0.1)
                 self.assertEqual(service.commissioning.state["status"], "pairing")
-                radios[-1].events.put_nowait(
-                    (time.monotonic(), f"RX 2 0 -42 99 {len(raw)} {raw.hex()}")
-                )
+                if not repair:
+                    radios[-1].events.put_nowait(
+                        (time.monotonic(), f"RX 2 0 -42 99 {len(raw)} {raw.hex()}")
+                    )
                 await until(
                     lambda: service.commissioning.state["status"] == "confirmed"
                 )
                 self.assertTrue(radios[-1].admission.is_set())
+                if repair:
+                    self.assertEqual(len(radios), 1)
+                    self.assertEqual(store.devices(())[0].slot, 4)
+                    self.assertEqual(store.devices(())[0].name, "Original")
                 self.assertEqual(len(store.devices(())), 1)
                 self.assertEqual(
                     store.devices(())[0].outputs, 2 if suffix == "0002" else 1

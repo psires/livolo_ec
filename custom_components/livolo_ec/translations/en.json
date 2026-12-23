@@ -55,7 +55,9 @@
           "firmware_preflight": "Check firmware update (read-only)",
           "pair_new": "Pair new device",
           "settings": "Settings",
-          "development": "Development"
+          "development": "Development",
+          "re_pair": "Re-pair existing device",
+          "pairing_status": "Pairing status"
         }
       },
       "add": {
@@ -139,6 +141,13 @@
         "data": {
           "development": "Development"
         }
+      },
+      "re_pair": {
+        "title": "Re-pair existing device",
+        "description": "Choose a registered switch, including one currently offline. Submit to open one two-minute session, then put only that switch in pairing mode. Its existing entities and settings are retained. {detail}",
+        "data": {
+          "device": "Registered switch"
+        }
       }
     },
     "error": {
@@ -155,7 +164,8 @@
       "radio_not_ready": "The radio is not ready. Wait for it to reconnect before detecting a switch.",
       "preflight_unsupported": "Update the Livolo daemon to a release that supports firmware preflight. Switch control remains available.",
       "commissioning_unsupported": "Update the Livolo daemon to enable automatic pairing.",
-      "commissioning_failed": "The pairing action or result could not be confirmed. Check Pairing status before starting again; no automatic retry is performed."
+      "commissioning_failed": "The pairing action or result could not be confirmed. Check Pairing status before starting again; no automatic retry is performed.",
+      "re_pair_unsupported": "Update the Livolo daemon to enable re-pairing existing devices."
     },
     "abort": {
       "development_disabled": "Development is disabled for this hub. Enable it under Configure → Settings to use manual commissioning. Automatic pairing status and cancellation remain available.",

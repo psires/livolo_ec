@@ -2,7 +2,7 @@ name: Validate ARM64 containers without publication
 
 on:
   push:
-    branches: [main, codex/release-0.5.1]
+    branches: [main, codex/release-0.5.3]
     paths:
       - 'host/**'
       - 'tools/**'
@@ -30,9 +30,9 @@ jobs:
       matrix:
         include:
           - kind: standalone
-            previous: ghcr.io/psires/livolod@sha256:f04ebcf3e2a43f79e8441d01c39732534ed22a3e1a15ce3ab7e83368bdd5588f
+            previous: ghcr.io/psires/livolod@sha256:d4c1ea27432bb08d8f2350d669f16f231d85f45e9bb7d146f0b062557836929b
           - kind: ha
-            previous: ghcr.io/psires/livolo-ec-ha-app@sha256:84150c421ccf89f28c528bfea29df5e54c65eb7d92820a4b34e725854a351f6d
+            previous: ghcr.io/psires/livolo-ec-ha-app@sha256:a493530d6e7ea712b21ce9f8b1e5cb0c0cf0cbaad822a02a2df3d37d35a73927
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

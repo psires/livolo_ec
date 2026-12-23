@@ -1,5 +1,6 @@
 """Native Home Assistant entities backed by a local Livolo EC daemon."""
 
+import logging
 import re
 
 from homeassistant.const import Platform
@@ -8,7 +9,6 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
@@ -17,6 +17,9 @@ from ._client import AuthenticationError, Client, LivoloError
 from .const import CONF_TOKEN, CONF_URL, DOMAIN
 from .coordinator import LivoloCoordinator
 from .firmware_notice import issue_id
+from .transport import EntryTransport
+
+LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.SWITCH, Platform.UPDATE, Platform.SENSOR, Platform.BUTTON]
 
@@ -28,32 +31,45 @@ async def async_setup_entry(hass, entry):
     @param entry Persisted network/API configuration.
     @return True after successful setup.
     """
-    client = Client(
-        async_get_clientsession(hass), entry.data[CONF_URL], entry.data[CONF_TOKEN]
-    )
-    coordinator = LivoloCoordinator(hass, entry, client)
-    await coordinator.commissioning.restore()
+    transport = await EntryTransport.create(hass)
+    coordinator = None
     try:
-        await client.info()
-        coordinator.accept(await client.snapshot())
-    except AuthenticationError as error:
-        raise ConfigEntryAuthFailed("Livolo API credential rejected") from error
-    except LivoloError as error:
-        raise ConfigEntryNotReady(
-            "Livolo native API is unavailable or incompatible"
-        ) from error
-    entry.runtime_data = coordinator
-    gateway_device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, entry.unique_id)},
-        manufacturer="Livolo EC project",
-        model="EC gateway",
-        name="Livolo EC gateway",
-    )
-    coordinator.gateway_device_id = gateway_device.id
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    coordinator.start()
-    return True
+        client = Client(transport.session, entry.data[CONF_URL], entry.data[CONF_TOKEN])
+        coordinator = LivoloCoordinator(hass, entry, client)
+        coordinator.transport = transport
+        await coordinator.commissioning.restore()
+        try:
+            await client.info()
+            coordinator.accept(await client.snapshot())
+        except AuthenticationError as error:
+            raise ConfigEntryAuthFailed("Livolo API credential rejected") from error
+        except LivoloError as error:
+            raise ConfigEntryNotReady(
+                "Livolo native API is unavailable or incompatible"
+            ) from error
+        entry.runtime_data = coordinator
+        gateway_device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, entry.unique_id)},
+            manufacturer="Livolo EC project",
+            model="EC gateway",
+            name="Livolo EC gateway",
+        )
+        coordinator.gateway_device_id = gateway_device.id
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        coordinator.start()
+        return True
+    except BaseException:
+        try:
+            if coordinator is not None:
+                await coordinator.close()
+        except Exception:
+            LOGGER.debug("Livolo setup coordinator cleanup failed")
+        try:
+            await transport.close()
+        except Exception:
+            LOGGER.debug("Livolo setup transport cleanup failed")
+        raise
 
 
 async def async_unload_entry(hass, entry):
@@ -68,6 +84,7 @@ async def async_unload_entry(hass, entry):
     coordinator = entry.runtime_data
     await coordinator.close()
     if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        await coordinator.transport.close()
         return True
     coordinator.start()
     return False
