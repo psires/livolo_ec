@@ -39,7 +39,13 @@
     "version": "0.5.2",
     "tag": "ha-0.5.2",
     "commit": "25e61e5054e4a066edefa04c9810f6b060e9bdaa",
-    "latest": true,
+    "latest": false,
     "scope": "integration-only"
+  },
+  {
+    "version": "0.5.3",
+    "tag": "ha-0.5.3",
+    "commit": "3f78144ca1471a36c899c01bcff5cce99c360d33",
+    "latest": true
   }
 ]

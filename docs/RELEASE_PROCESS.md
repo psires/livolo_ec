@@ -336,3 +336,23 @@ with its current peers and HA identities preserved; app, daemon and radio
 versions stayed unchanged. See the [release evidence](verification/ha-integration-0.5.2-20261108.json)
 and [deployment evidence](verification/ha-official-0.5.2-deployment-20261108.json)
 for exact hashes, checks and the Marketplace download/tracking limitation.
+
+## Software-only maintenance release 0.5.3
+
+The December 23 software-only request covers standalone, the ARM64 Docker
+images, the HA app and the integration, including the HACS custom channel.
+The release uses the 0.5.2 integration maintenance branch on the 0.5.1 daemon
+line. Its historical packaging predates the complete-release firmware gate.
+The 0.6.0 development gate and all-board qualification remain in force.
+
+Source `3f78144ca1471a36c899c01bcff5cce99c360d33` carries the HA connection
+and resolver fixes, exact additional switch profiles, targeted re-pairing,
+diagnostics and the isolated relay experiment. Software 0.5.3 uses daemon
+0.14.2, client 0.5.3, native API 1 and UART 3. The radio tree, root VERSION
+and bundled catalog match standalone-0.5.1. The empty catalog ships no
+firmware. Normal compatibility remains 0.13.
+
+Guided flashing, provisioning, experimental hardware changes and the AMD64
+preview remain separate. The relay experiment requires a spare TI already
+running 0.14. The ordinary daemon, app and HA integration use direct routing.
+Retain existing identities, data and local catalogs across replacement.
