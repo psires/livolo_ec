@@ -199,6 +199,7 @@ def native_snapshot(service):
     commissioning = getattr(service, "commissioning", None)
     if commissioning is not None:
         data["commissioning_supported"] = True
+        data["re_pair_supported"] = True
         data["commissioning"] = commissioning.snapshot()
     firmware_snapshot = getattr(service, "firmware_update_snapshot", None)
     firmware = firmware_snapshot() if firmware_snapshot else None

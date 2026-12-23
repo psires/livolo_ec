@@ -596,6 +596,13 @@ function displayedCommissioning() {
  */
 function commissioningReason(reason) {
   const messages = {
+    already_registered: 'Already registered. To pair this switch again, open its device details.',
+    other_device: 'Heard a different switch. Only the selected switch can be paired again.',
+    target_timeout: 'No matching pairing request arrived from the selected switch in time.',
+    profile_mismatch:
+      'The announced switch profile differs from the saved one. Check the selected device.',
+    collection_timeout:
+      'The switch was detected too late. Open a new window before putting the switch in pairing mode.',
     unknown_pairing_suffix:
       'This switch type is not supported by automatic pairing. Use advanced setup.',
     unknown_pairing_payload: 'The switch’s pairing message is not recognized. Use advanced setup.',
