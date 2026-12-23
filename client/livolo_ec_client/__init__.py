@@ -256,6 +256,15 @@ def commissioning_data(value):
         if item is not None and (not isinstance(item, str) or len(item) > maximum):
             raise IncompatibleError("Invalid commissioning metadata")
         result[key] = item
+    target = value.get("re_pair_device")
+    if target is not None:
+        if (
+            not isinstance(target, str)
+            or not re.fullmatch(r"[0-9a-f]{8}", target)
+            or result["device"] not in (None, target)
+        ):
+            raise IncompatibleError("Invalid re-pair target")
+        result["re_pair_device"] = target
     outputs = value.get("outputs")
     if outputs is not None and (type(outputs) is not int or outputs not in (1, 2)):
         raise IncompatibleError("Unsupported commissioning profile")
@@ -637,6 +646,12 @@ class Client:
         """
         request = dict(payload)
         if action == "commission":
+            if "re_pair_device" in request:
+                target = request["re_pair_device"]
+                if not isinstance(target, str) or not re.fullmatch(
+                    r"[0-9a-f]{8}", target
+                ):
+                    raise ValueError("Invalid re-pair target")
             seconds = request.get("seconds", 120)
             if type(seconds) is not int or not 10 <= seconds <= 120:
                 raise ValueError("Commissioning duration must be 10 to 120 seconds")

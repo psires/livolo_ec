@@ -118,6 +118,9 @@ async def test_start_terminal_failures_are_not_success(aiohttp_server, status):
         {"seconds_remaining": 10**400},
         {"seconds_remaining": float("nan")},
         {"device": "not-an-id"},
+        {"re_pair_device": "xyz"},
+        {"re_pair_device": True},
+        {"re_pair_device": "01234567", "device": "01234568"},
         {"outputs": 2, "suffix": "0001"},
         {"observations": [{"device": "bad"}]},
     ],
@@ -131,6 +134,26 @@ def test_invalid_session_cannot_claim_pairing(changes):
     value.update(changes)
     with pytest.raises(IncompatibleError):
         commissioning_data(value)
+
+
+def test_re_pair_target_survives_before_selection():
+    """Keep the requested switch distinct from evidence of an actual announcement."""
+    summary = commissioning_data(session(re_pair_device="01234567"))
+    assert summary["re_pair_device"] == "01234567"
+    assert summary["device"] is None
+    assert "re_pair_device" not in commissioning_data(session())
+
+
+@pytest.mark.parametrize("target", [None, "", True, "ABCDEF12", "0001234"])
+async def test_invalid_re_pair_never_submits(target):
+    """Prevent a malformed target from becoming an untargeted pairing request.
+
+    @param target Explicit but invalid switch identity.
+    """
+    async with ClientSession() as http:
+        client = Client(http, "http://127.0.0.1:1", "secret")
+        with pytest.raises(ValueError, match="Invalid re-pair target"):
+            await client.command("commission", {"re_pair_device": target})
 
 
 @pytest.mark.parametrize("include_evidence", [False, True])

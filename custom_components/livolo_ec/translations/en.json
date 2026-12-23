@@ -153,7 +153,9 @@
           "pair_new": "Pair new device",
           "settings": "Settings",
           "development": "Development",
-          "radio_setup": "Set up radio"
+          "radio_setup": "Set up radio",
+          "re_pair": "Re-pair existing device",
+          "pairing_status": "Pairing status"
         }
       },
       "add": {
@@ -330,6 +332,13 @@
           "use_buttons": "Show BOOT/RESET fallback instructions if needed",
           "cancel_setup": "Cancel setup safely"
         }
+      },
+      "re_pair": {
+        "title": "Re-pair existing device",
+        "description": "Choose a registered switch, including one currently offline. Submit to open one two-minute session, then put only that switch in pairing mode. Its existing entities and settings are retained. {detail}",
+        "data": {
+          "device": "Registered switch"
+        }
       }
     },
     "error": {
@@ -348,7 +357,8 @@
       "commissioning_unsupported": "Update the Livolo daemon to enable automatic pairing.",
       "commissioning_failed": "The pairing action or result could not be confirmed. Check Pairing status before starting again; no automatic retry is performed.",
       "bootstrap_unavailable": "Radio setup is unavailable or the request result could not be read. Reconnect and refresh the existing request; do not start another flash.",
-      "bootstrap_incompatible": "The physical setup service, target, image or network identity changed or is incompatible. No replacement hub will be created. Inspect the existing operation before continuing."
+      "bootstrap_incompatible": "The physical setup service, target, image or network identity changed or is incompatible. No replacement hub will be created. Inspect the existing operation before continuing.",
+      "re_pair_unsupported": "Update the Livolo daemon to enable re-pairing existing devices."
     },
     "abort": {
       "development_disabled": "Development is disabled for this hub. Enable it under Configure → Settings to use manual commissioning. Automatic pairing status and cancellation remain available.",

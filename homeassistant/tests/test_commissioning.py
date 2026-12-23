@@ -232,7 +232,9 @@ async def test_disappearance_conflict_unsupported_and_legacy_are_not_success(
         await pairing.publish(None)
         assert hass.states.get(pairing.sensor).state == "unsupported"
         assert hass.states.get(pairing.start).state == "unavailable"
-        notify.assert_not_called()
+        notify.assert_called_once()
+        assert notify.call_args.kwargs["title"] == "Livolo pairing needs attention"
+        assert "Multiple eligible" in notify.call_args.args[1]
 
 
 async def test_existing_targeted_pairing_and_disconnect_disable_start(hass, pairing):
@@ -548,3 +550,184 @@ async def test_malformed_pairing_evidence_download_fails_closed(hass, pairing):
     download = await async_get_config_entry_diagnostics(hass, pairing.gateway.entry)
     assert download["commissioning"] == {"status": "invalid"}
     assert "secret" not in json.dumps(download)
+
+
+async def test_re_pair_explicit_target_and_capability(hass, pairing):
+    """Only a registered device with explicit capability can start a re-pair session.
+
+    @param hass Actual HA instance.
+    @param pairing Controlled gateway and session.
+    """
+    manager = pairing.gateway.entry.runtime_data.commissioning
+    device = pairing.data["devices"][0]["id"]
+    submitted = []
+
+    async def command(action, payload):
+        """Record exactly one admission command.
+
+        @param action Command name.
+        @param payload Command arguments.
+        """
+        submitted.append((action, dict(payload)))
+        pairing.data["commissioning"] = session(
+            session_id=payload["request_id"], re_pair_device=device
+        )
+        return {"status": "confirmed", "request_id": payload["request_id"]}
+
+    with patch.object(
+        pairing.gateway.entry.runtime_data.client, "command", side_effect=command
+    ):
+        with pytest.raises(HomeAssistantError):
+            await manager.act(re_pair_device=device)
+        pairing.data["re_pair_supported"] = True
+        with pytest.raises(HomeAssistantError):
+            await manager.act(re_pair_device="ffffffff")
+        assert not submitted
+        await manager.act(re_pair_device=device)
+        assert len(submitted) == 1
+        assert submitted[0][0] == "commission"
+        assert submitted[0][1]["re_pair_device"] == device
+        assert submitted[0][1]["seconds"] == 120
+
+
+async def test_registered_device_timeout_notification_is_actionable(hass, pairing):
+    """A normal discovery of only registered switches yields guidance without retry.
+
+    @param hass Actual HA instance.
+    @param pairing Controlled gateway and session.
+    """
+    with patch(
+        "custom_components.livolo_ec.commissioning.persistent_notification.async_create"
+    ) as notify:
+        await pairing.publish(session(session_id="observed"))
+        await pairing.publish(
+            session(
+                status="expired",
+                session_id="observed",
+                error="already_registered",
+                seconds_remaining=0,
+            )
+        )
+        notify.assert_called_once()
+        assert "Re-pair existing device" in notify.call_args.args[1]
+        assert "no automatic retry" in notify.call_args.args[1].lower()
+
+
+async def test_registered_observation_notifies_once_and_cancel_clears(hass, pairing):
+    """Known switch observations are actionable, deduplicated and cleared on cancel.
+
+    @param hass Actual HA instance.
+    @param pairing Controlled gateway and session.
+    """
+    value = session(session_id="known")
+    value["observations"] = [
+        {
+            "device": "12345678",
+            "outputs": 2,
+            "suffix": "0002",
+            "profile": "ec",
+            "reason": "already_registered",
+        }
+    ]
+    with (
+        patch(
+            "custom_components.livolo_ec.commissioning.persistent_notification.async_create"
+        ) as notify,
+        patch(
+            "custom_components.livolo_ec.commissioning.persistent_notification.async_dismiss"
+        ) as dismiss,
+    ):
+        await pairing.publish(value)
+        await pairing.publish(value)
+        notify.assert_called_once()
+        message = notify.call_args.args[1]
+        assert (
+            "12345678" in message
+            and "still listening" in message
+            and "Re-pair existing device" in message
+        )
+        await pairing.publish(dict(value, status="cancelled", seconds_remaining=0))
+        dismiss.assert_called_once()
+
+
+async def test_re_pair_selector_exposes_offline_registered_device(hass, pairing):
+    """The standard Configure menu offers a named offline target when supported.
+
+    @param hass Actual HA instance.
+    @param pairing Controlled gateway and session.
+    """
+    pairing.data["re_pair_supported"] = True
+    pairing.data["devices"][0]["availability"] = "offline"
+    await pairing.publish(None)
+    entry = pairing.gateway.entry
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "re_pair" in result["menu_options"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "re_pair"}
+    )
+    assert result["step_id"] == "re_pair"
+    device = pairing.data["devices"][0]
+    field = next(iter(result["data_schema"].schema.values()))
+    options = field.config["options"]
+    assert any(
+        option["value"] == device["id"] and device["name"] in option["label"]
+        for option in options
+    )
+
+    async def command(action, payload):
+        """Record an explicitly selected target and expose the admitted session.
+
+        @param action Commission command.
+        @param payload Submitted command fields.
+        """
+        assert action == "commission"
+        assert payload["re_pair_device"] == device["id"]
+        pairing.data["commissioning"] = session(
+            session_id=payload["request_id"], re_pair_device=device["id"]
+        )
+        return {"status": "confirmed", "request_id": payload["request_id"]}
+
+    with patch.object(
+        entry.runtime_data.client, "command", side_effect=command
+    ) as submit:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"device": device["id"]}
+        )
+    assert result["step_id"] == "pairing_status"
+    submit.assert_awaited_once()
+
+
+async def test_terminal_status_menu_and_repair_target_display(hass, pairing):
+    """The Configure menu retains terminal status and shows the selected saved target.
+
+    @param hass Actual HA instance.
+    @param pairing Controlled gateway and session.
+    """
+    pairing.data["re_pair_supported"] = True
+    device = pairing.data["devices"][0]["id"]
+    await pairing.publish(session(session_id="repair", re_pair_device=device))
+    assert device in hass.states.get(pairing.sensor).attributes["explanation"]
+    await pairing.publish(
+        session(
+            status="expired",
+            session_id="repair",
+            re_pair_device=device,
+            error="target_timeout",
+            seconds_remaining=0,
+        )
+    )
+    result = await hass.config_entries.options.async_init(
+        pairing.gateway.entry.entry_id
+    )
+    assert "pairing_status" in result["menu_options"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "pairing_status"}
+    )
+    assert result["description_placeholders"]["device"] == device
+    assert (
+        result["description_placeholders"]["registered"] == "Existing device retained"
+    )
+    assert (
+        "selected switch was not detected"
+        in result["description_placeholders"]["reason"]
+    )
