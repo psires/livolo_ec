@@ -51,13 +51,33 @@ registration and confirmation notification provide the supported workflow.
 See HA's [config-flow discovery documentation](https://contributors.home-assistant.io/core/integrations/config-flow/#discovery-steps)
 and [subentry documentation](https://contributors.home-assistant.io/core/integrations/subentries/).
 
+## Re-pair an existing switch in Home Assistant
+
+If **Pair new device** reports **Already registered**, compare the displayed
+ID with the switch you intended to add. The gateway keeps listening for a new
+switch. An announcement from a known switch never starts re-pairing by itself.
+Open **Configure → Pairing status** to review the last attempt before
+starting another one. The next session replaces the detailed observations.
+
+1. Close the current pairing window or wait for it to end.
+2. Open **Settings → Devices & services → Livolo EC → Configure → Re-pair existing device**.
+3. Select the existing switch by name and ID, even if it is offline. Start
+   the session and put only that switch in physical pairing mode.
+4. Wait for **confirmed**. If the gateway hears a different ID, check which
+   switch is blinking. If the profile differs, check the device selection.
+
+Re-pairing reuses the saved device and its outputs. Keep the existing HA
+device so its entity IDs, area and automation references stay intact.
+This option requires a daemon that advertises re-pairing support and a
+compatible HA integration. There is no need to enable Development.
+
 ## Cancellation and unsuccessful attempts
 
 The session expires automatically; **Cancel pairing** closes it sooner.
 Cancellation stops further admission work but cannot undo radio messages
 already sent. A switch registered during an unsuccessful attempt remains in
-the device list, with an explicit unconfirmed outcome. Use its advanced
-targeted pairing action to retry, or remove it if it should not be retained.
+the device list, with an explicit unconfirmed outcome. Use **Re-pair existing
+device** to try again when ready.
 
 If the daemon or radio disconnects, an interrupted attempt is not reported as
 successful. Reconnect and inspect the recorded result before trying again.

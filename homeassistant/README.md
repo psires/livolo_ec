@@ -474,12 +474,16 @@ explanation. See [pairing and recovery](../docs/PAIRING.md).
 The integration's **Configure** dialog supports:
 
 - Pair a new device using the same bounded session and inspect or cancel it.
+- Re-pair an existing switch by name and ID when the daemon supports it.
+  This works for offline switches and keeps the existing entities. If new
+  device discovery reports an already registered ID, close the window
+  before starting [re-pairing](../docs/PAIRING.md#re-pair-an-existing-switch-in-home-assistant).
 - Request a bounded read-only state refresh.
 - Forget a host record after confirmation. This is not a physical factory reset.
 - Check firmware compatibility without installing it.
 - Change the per-hub **Development** setting under **Settings**.
 
-Automatic pairing is the only pairing path shown by default. **Development** is
+Manual profile entry stays hidden by default. **Development** is
 off for existing and new hubs unless explicitly enabled; it is separate from
 HA's user-level Advanced mode. Enable it under **Configure → Settings**, then
 reopen Configure to use the **Development** submenu:

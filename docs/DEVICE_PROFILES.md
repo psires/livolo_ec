@@ -19,7 +19,9 @@ subject suffix and the following eight-byte registration payload:
 | Experimental profile | Subject suffix | Registration payload | Outputs |
 | --- | --- | --- | --- |
 | `livolo-ec-suffix-0001` | `0001` | `00 01 01 05 34 01 CC 00` | 1 |
+| `livolo-ec-suffix-0001` | `0001` | `00 01 01 04 34 00 CC 00` | 1 |
 | `livolo-ec-suffix-0002` | `0002` | `00 02 03 05 34 01 CC 00` | 2 |
+| `livolo-ec-suffix-0002` | `0002` | `00 02 03 05 34 00 CC 00` | 2 |
 | `livolo-ec-suffix-0002` (additional observed variant) | `0002` | `00 02 03 04 2e 00 CC 00` | 2 |
 
 `CC` is the changing byte at payload offset 6; its precise semantics are not
@@ -30,6 +32,11 @@ successful detection. Only the listed exact prefixes are accepted; other
 variants remain unknown. In particular, bytes 3–5 are not treated as arbitrary
 version fields, and the additional two-gang prefix does not authorize an
 analogous one-gang prefix.
+
+For the two-gang `05 34` layout, the sixth byte can be `00` or `01`. Its
+meaning is unknown. Previous membership in an EC network has not been
+shown to determine this byte. Both values identify two outputs, but a
+switch announcing both signatures in one session still triggers a conflict.
 
 The raw captures inspected for this change contain:
 
@@ -58,6 +65,15 @@ EC switch `75710834` also uses suffix `0001` in its control capture, which
 corroborates the suffix association but supplies no additional pairing layout.
 These repeated frames are observations of two paired test units, not hundreds
 of independent device validations.
+
+### One-gang staircase switch, December 23, 2026
+
+The staircase switch announced suffix `0001` and pairing payload
+`00 01 01 04 34 00 1a 00`. Earlier control captures for this switch used
+output mask `01`. The daemon maps the new signature to the existing one-gang
+profile. The signature alone tells us nothing about how a second switch
+controls the same light. Announcements with different fixed bytes in one
+session still cause a conflict, even if both layouts describe one output.
 
 ### Additional two-gang observation, November 7, 2026
 
@@ -149,8 +165,8 @@ aggregation and validates the selected observation again when adding a device:
 
 The aggregation signature includes suffix, payload bytes 0–5 and byte 7. It
 excludes byte 6 so routine counter changes do not create false conflicts.
-The two accepted two-gang prefixes remain distinct signatures: seeing both
-for one identity in the same cohort is a conflict, despite their shared output count.
+The three accepted two-gang prefixes remain distinct signatures. Seeing any
+two for one identity in the same cohort is a conflict, despite their shared output count.
 Unknown and ambiguous outcomes must remain visible with a manual fallback.
 
 ## Pairing procedure and limits
