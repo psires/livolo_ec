@@ -55,6 +55,50 @@ class IncompatibleError(LivoloError):
     """The endpoint or its response cannot be used by this client."""
 
 
+def _diagnostic_chain(error):
+    """Return bounded, sanitized exception types and numeric OS/DNS codes.
+
+    @param error Exception whose explicit cause chain is being inspected.
+    @return Diagnostic tuples without exception messages or connection details.
+    """
+    allowed = {
+        "LivoloError",
+        "AuthenticationError",
+        "IncompatibleError",
+        "TimeoutError",
+        "ClientError",
+        "ClientConnectorError",
+        "ClientConnectorDNSError",
+        "ClientOSError",
+        "ServerDisconnectedError",
+        "WSServerHandshakeError",
+        "DNSError",
+        "OSError",
+        "ConnectionRefusedError",
+        "ConnectionResetError",
+        "ValueError",
+        "CancelledError",
+        "JSONDecodeError",
+    }
+    chain = []
+    seen = set()
+    while error is not None and id(error) not in seen and len(chain) < 8:
+        seen.add(id(error))
+        cls = type(error)
+        name = cls.__name__ if cls.__name__ in allowed else "OtherError"
+        code = getattr(error, "errno", None) if isinstance(error, OSError) else None
+        if cls.__name__ == "DNSError" and cls.__module__.split(".")[0] in (
+            "aiodns",
+            "pycares",
+        ):
+            code = error.args[0] if error.args else None
+        if type(code) is not int or not -65536 <= code <= 65536:
+            code = None
+        chain.append((name, code))
+        error = error.__cause__ if error.__cause__ is not None else error.__context__
+    return chain
+
+
 class CommandFailed(LivoloError):
     """A durable command did not finish with confirmed state."""
 
@@ -423,19 +467,40 @@ class Client:
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
             raise LivoloError("API connection or response failed") from error
 
+    async def _setup_read(self, phase):
+        """Read and validate one setup endpoint while logging safe failure metadata.
+
+        @param phase Fixed endpoint selector, either info or snapshot.
+        @return Validated response mapping.
+        """
+        started = time.monotonic()
+        try:
+            if phase == "info":
+                result = await self._request("GET", "/api/v1/info")
+                if result.get("api_version") != API_VERSION:
+                    raise IncompatibleError("Native API v1 is required")
+                network_id(result)
+            else:
+                result = await self._request("GET", "/api/v1/snapshot")
+                snapshot_data(result)
+            return result
+        except Exception as error:
+            LOGGER.debug(
+                "Livolo setup client=%s phase=%s elapsed=%.3f error_chain=%s",
+                self.diagnostic_id,
+                phase,
+                time.monotonic() - started,
+                _diagnostic_chain(error),
+            )
+            raise
+
     async def info(self) -> dict[str, Any]:
         """Check API compatibility and logical network identity."""
-        info = await self._request("GET", "/api/v1/info")
-        if info.get("api_version") != API_VERSION:
-            raise IncompatibleError("Native API v1 is required")
-        network_id(info)
-        return info
+        return await self._setup_read("info")
 
     async def snapshot(self) -> dict[str, Any]:
         """Read one validated authoritative full snapshot."""
-        envelope = await self._request("GET", "/api/v1/snapshot")
-        snapshot_data(envelope)
-        return envelope
+        return await self._setup_read("snapshot")
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:
         """Yield validated snapshots with bounded startup and unbounded stream life."""
@@ -512,12 +577,27 @@ class Client:
                         raise LivoloError("Event connection failed")
         except BaseException as error:
             LOGGER.debug(
-                "Livolo stream client=%s attempt=%s phase=%s elapsed=%.3f error_class=%s",
+                "Livolo stream client=%s attempt=%s phase=%s elapsed=%.3f error_class=%s error_chain=%s",
                 self.diagnostic_id,
                 attempt,
                 phase,
                 time.monotonic() - started,
-                type(error).__name__,
+                (
+                    type(error).__name__
+                    if type(error).__name__
+                    in {
+                        "CancelledError",
+                        "TimeoutError",
+                        "LivoloError",
+                        "AuthenticationError",
+                        "IncompatibleError",
+                        "ClientConnectorError",
+                        "ClientConnectorDNSError",
+                        "WSServerHandshakeError",
+                    }
+                    else "OtherError"
+                ),
+                _diagnostic_chain(error),
             )
             if isinstance(error, aiohttp.WSServerHandshakeError):
                 if error.status in (401, 403):

@@ -175,6 +175,12 @@ class LivoloOptionsFlow(BootstrapFlowMixin, OptionsFlow):
 
     def _client(self):
         """Use the configured daemon without owning an HTTP session."""
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        transport = getattr(coordinator, "transport", None)
+        if coordinator is not None and (
+            transport is None or not transport.session.closed
+        ):
+            return coordinator.client
         data = self.config_entry.data
         return Client(
             async_get_clientsession(self.hass), data[CONF_URL], data[CONF_TOKEN]
@@ -632,10 +638,7 @@ class LivoloOptionsFlow(BootstrapFlowMixin, OptionsFlow):
             return blocked
         errors = {}
         if user_input is not None:
-            data = self.config_entry.data
-            client = Client(
-                async_get_clientsession(self.hass), data[CONF_URL], data[CONF_TOKEN]
-            )
+            client = self._client()
             payload = dict(user_input)
             if step == "forget":
                 if not payload.pop("confirm", False):

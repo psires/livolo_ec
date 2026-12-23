@@ -52,8 +52,15 @@ class BootstrapFlowMixin:
         """Use submitted or existing credentials without exposing them in UI/storage."""
         entry = self._radio_entry()
         data = entry.data if entry else self._bootstrap_settings
-        native = Client(
-            async_get_clientsession(self.hass), data[CONF_URL], data[CONF_TOKEN]
+        coordinator = getattr(entry, "runtime_data", None) if entry else None
+        transport = getattr(coordinator, "transport", None)
+        native = (
+            coordinator.client
+            if coordinator is not None
+            and (transport is None or not transport.session.closed)
+            else Client(
+                async_get_clientsession(self.hass), data[CONF_URL], data[CONF_TOKEN]
+            )
         )
         observer = observer_for(
             self.hass, data[CONF_URL], entry.entry_id if entry else None
