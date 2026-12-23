@@ -1,6 +1,7 @@
 {
   "domain": "livolo_ec",
   "name": "Livolo EC",
+  "after_dependencies": ["zeroconf"],
   "codeowners": [
     "@psires"
   ],
