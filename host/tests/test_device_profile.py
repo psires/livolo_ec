@@ -31,6 +31,58 @@ TWO_VARIANT_PAYLOAD = bytes.fromhex("000203042e003000")
 class DeviceProfileTests(unittest.TestCase):
     """Require the known native pairing layout and preserve conflicting evidence."""
 
+    def test_one_gang_staircase_signature(self):
+        """Recognize the retained one-gang payload independently of counter and ID."""
+        # The hub retained the payload only. The test envelope is synthetic.
+        original = bytes.fromhex("0001010434001a00")
+        for device in ("75710834", "12345678"):
+            packet = replace(decode(ONE), source=device, subject=device, data=original)
+            for counter in range(256):
+                data = original[:6] + bytes((counter, 0))
+                result = pairing_profile(replace(packet, data=data), gateway=GATEWAY)
+                self.assertEqual(result["outputs"], 1)
+                self.assertEqual(result["profile"], "livolo-ec-suffix-0001")
+                self.assertEqual(result["signature"], "0001:000101043400:00")
+
+    def test_staircase_variant_keeps_exact_layout(self):
+        """Reject hybrids of the two one-gang profiles and other unobserved layouts."""
+        data = bytes.fromhex("0001010434001a00")
+        packet = replace(decode(ONE), data=data)
+        invalid = [replace(packet, suffix="0002")]
+        invalid.extend(replace(packet, data=v) for v in (data[:-1], data + b"\0"))
+        for index in (0, 1, 2, 3, 4, 5, 7):
+            changed = bytearray(data)
+            changed[index] ^= 1
+            invalid.append(replace(packet, data=bytes(changed)))
+        for candidate in invalid:
+            with self.subTest(candidate=candidate):
+                result = pairing_profile(candidate, gateway=GATEWAY)
+                self.assertEqual(result["status"], "unknown")
+                self.assertIsNone(result["outputs"])
+
+    def test_new_exact_two_output_signature_and_fixed_bytes(self):
+        """Accept only the observed prefix with the established variable counter."""
+        original = bytes.fromhex("0002030534004200")
+        packet = replace(decode(TWO), data=original)
+        for counter in range(256):
+            value = pairing_profile(
+                replace(packet, data=original[:6] + bytes((counter, 0))),
+                gateway=GATEWAY,
+            )
+            self.assertEqual(value["status"], "detected")
+            self.assertEqual(value["outputs"], 2)
+            self.assertEqual(value["signature"], "0002:000203053400:00")
+        for index in (0, 1, 2, 3, 4, 5, 7):
+            data = bytearray(original)
+            data[index] ^= 2
+            result = pairing_profile(replace(packet, data=bytes(data)), gateway=GATEWAY)
+            self.assertEqual(result["status"], "unknown")
+        for data in (original[:-1], original + b"\x00"):
+            self.assertEqual(
+                pairing_profile(replace(packet, data=data), gateway=GATEWAY)["status"],
+                "unknown",
+            )
+
     def test_captured_profiles_match_physically_confirmed_gang_counts(self):
         """Both raw captured CRC-valid requests identify their tested output count."""
         for raw, count, suffix in ((ONE, 1, "0001"), (TWO, 2, "0002")):

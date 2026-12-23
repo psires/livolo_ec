@@ -156,7 +156,7 @@ class CommissioningTests(unittest.TestCase):
     def test_unknown_evidence_survives_expiry_and_reopened_database(self):
         """Exact unknown bytes survive terminal persistence without becoming a profile."""
         self.start(seconds=10)
-        payload = "0002030534007f00"
+        payload = "0002030534027f00"
         self.receive(announcement(suffix="0002", body=payload))
         observation = self.manager.snapshot()["observations"][0]
         self.assertEqual(
@@ -312,10 +312,29 @@ class CommissioningTests(unittest.TestCase):
         self.assertEqual(len(self.manager.state["observations"]), 2)
         self.assertFalse(self.service.devices)
 
+    def test_one_output_variants_conflict_in_both_arrival_orders(self):
+        """Distinct one-output signatures conflict regardless of arrival order."""
+        for index, bodies in enumerate(
+            (
+                ("0001010434001a00", "0001010534010400"),
+                ("0001010534010400", "0001010434001a00"),
+            )
+        ):
+            self.service.submit("commission", {"request_id": f"one-variant-{index}"})
+            for body in bodies:
+                self.receive(announcement(suffix="0001", body=body))
+            self.assertEqual(self.manager.state["status"], "conflict")
+            self.assertEqual(
+                self.manager.state["error"], "conflicting_pairing_profiles"
+            )
+            self.assertFalse(self.service.devices)
+
     def test_two_output_variants_conflict_in_both_arrival_orders(self):
         """Two individually recognized layouts cannot silently replace one another."""
-        bodies = ("0002030534010400", "000203042e003000")
-        for index, order in enumerate((bodies, bodies[::-1])):
+        from itertools import permutations
+
+        bodies = ("0002030534010400", "000203042e003000", "0002030534004200")
+        for index, order in enumerate(permutations(bodies, 2)):
             self.service.submit("commission", {"request_id": f"variants-{index}"})
             for body in order:
                 self.receive(announcement(suffix="0002", body=body))
