@@ -115,8 +115,12 @@ def test_release_bundles_client_and_license(tmp_path):
         "host/livolod/commissioning.py",
     ):
         assert (context / relative).read_bytes() == (ROOT / relative).read_bytes()
+    assert "radio_setup_profile:" in (context / "config.yaml").read_text()
+    assert "radio_setup_profile:" not in public_config.decode()
+    assert (context / "translations/en.yaml").is_file()
+    assert not (context / "preview").exists()
     assert (context / "DOCS.md").read_bytes() == (
-        ROOT / "homeassistant/app/DOCS.md"
+        ROOT / "homeassistant/app/preview/DOCS.md"
     ).read_bytes()
 
 

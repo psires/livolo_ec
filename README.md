@@ -34,12 +34,14 @@ Zigbee2MQTT.
 | Home Assistant | Livolo EC daemon app on HA OS, plus the native integration | HA switches, dashboards and automations; optional app Web UI |
 | HA Container with an external daemon | Standalone `livolod` plus the native integration | The same HA experience, connecting to the daemon over your LAN |
 
-Software distribution and HA integration **0.5.0** include one-button automatic
-pairing, clearer firmware-catalog status, and explicit daemon software versioning.
-The daemon package is **0.14.0**, targeting radio firmware compatibility **0.13**.
-This is a **software-only release**: it includes no firmware payloads and adds no
-physical-radio qualification. See [releases](https://github.com/psires/livolo_ec/releases)
-and [versioning](docs/VERSIONING.md).
+**Software release 0.5.3** includes automatic pairing for additional one- and
+two-gang switches, re-pairing for registered devices and HA reconnect fixes.
+Daemon **0.14.2** retains radio compatibility **0.13**. The update ships no
+radio firmware. [Experimental routing](docs/RELAY_CAPTURE.md) requires an
+isolated spare radio and stays disabled in normal operation.
+
+Download the [standalone package](https://github.com/psires/livolo_ec/releases/tag/standalone-0.5.3)
+or [Home Assistant release](https://github.com/psires/livolo_ec/releases/tag/ha-0.5.3).
 
 ## Before you start
 
@@ -75,7 +77,7 @@ The quick starts below assume this prerequisite is complete.
 For a new installation, the public Docker image runs on **64-bit ARM Linux**,
 including a Raspberry Pi with a 64-bit OS. Install Docker Engine first. For
 Linux x86-64 or an installation without Docker, use the
-[native daemon/CLI package guide](host/release/README.md), including its Python
+[native daemon/CLI package guide](https://github.com/psires/livolo_ec/blob/standalone-0.5.3/host/release/README.md), including its Python
 3.13, systemd and upgrade instructions.
 
 1. Create a new directory and download the published configuration example:
@@ -84,7 +86,7 @@ Linux x86-64 or an installation without Docker, use the
    mkdir livolo-ec
    cd livolo-ec
    curl --fail --location \
-     https://raw.githubusercontent.com/psires/livolo_ec/standalone-0.5.0/host/docker/config.example.json \
+     https://raw.githubusercontent.com/psires/livolo_ec/standalone-0.5.3/host/docker/config.example.json \
      --output config.json
    ```
 
@@ -117,7 +119,7 @@ Linux x86-64 or an installation without Docker, use the
      --mount "type=bind,src=$PWD/data,dst=/var/lib/livolod" \
      --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \
      --cap-drop ALL --security-opt no-new-privileges:true \
-     ghcr.io/psires/livolod:0.5.0
+     ghcr.io/psires/livolod:0.5.3
    docker logs --tail=50 livolod
    ```
 

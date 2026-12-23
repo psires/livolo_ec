@@ -139,7 +139,7 @@
       "previous_image": "ghcr.io/psires/livolo-ec-ha-app@sha256:84150c421ccf89f28c528bfea29df5e54c65eb7d92820a4b34e725854a351f6d"
     },
     {
-      "enabled": true,
+      "enabled": false,
       "kind": "standalone",
       "image": "ghcr.io/psires/livolod",
       "version": "0.5.3",
@@ -151,7 +151,7 @@
       "previous_image": "ghcr.io/psires/livolod@sha256:d4c1ea27432bb08d8f2350d669f16f231d85f45e9bb7d146f0b062557836929b"
     },
     {
-      "enabled": true,
+      "enabled": false,
       "kind": "ha",
       "image": "ghcr.io/psires/livolo-ec-ha-app",
       "version": "0.5.3",

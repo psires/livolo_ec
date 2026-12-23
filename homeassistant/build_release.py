@@ -79,9 +79,14 @@ def main():
         shutil.copytree(
             ROOT / "homeassistant/app",
             app,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "preview"),
         )
         if args.candidate:
+            # Guided setup requires the development wrapper and its extra options.
+            preview = ROOT / "homeassistant/app/preview"
+            shutil.copy2(preview / "config.yaml.in", app / "config.yaml")
+            shutil.copy2(preview / "DOCS.md", app / "DOCS.md")
+            shutil.copytree(preview / "translations", app / "translations")
             config = app / "config.yaml"
             config.write_text(
                 app_config_version(

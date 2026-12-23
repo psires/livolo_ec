@@ -170,6 +170,9 @@ def prepare(
             config = config_path.read_text()
             if candidate:
                 assert versions["distribution_version"] == entry["version"]
+                preview = config_path.parent / "preview/config.yaml.in"
+                if preview.is_file():
+                    config = preview.read_text()
                 config = app_config_version(config, versions["distribution_version"])
                 config_path.write_text(config)
             assert re.search(

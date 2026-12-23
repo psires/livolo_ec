@@ -20,12 +20,20 @@ official Nordic PCA10059 now also has a qualified gateway build; support remains
 specific to the boards and tests recorded in the matrix. A radio running Livolo
 firmware cannot simultaneously serve ZHA, Zigbee2MQTT or Thread.
 
+## Stable software release 0.5.3
+
+Update the daemon or app to 0.5.3 for additional pairing profiles, diagnostics
+and **Re-pair existing device**. The stable app requires a preflashed adapter.
+Dynamic routing and guided flashing remain outside normal app operation.
+Both public installer upgrade tests from 0.5.2 passed in disposable HA
+environments. See the [release record](../docs/verification/software-release-0.5.3.json).
+
 ## Install through HACS or Marketplace
 
 Add [psires/ha-livolo-ec](https://github.com/psires/ha-livolo-ec) as a custom
 **Integration** repository in HACS (HA 2026.10.4) or Marketplace (HA 2026.11).
 Install **Livolo EC**, then restart HA. The current
-[0.5.2 release](https://github.com/psires/ha-livolo-ec/releases/tag/0.5.2) contains
+[0.5.3 release](https://github.com/psires/ha-livolo-ec/releases/tag/0.5.3) contains
 the assembled client and component. Shared default-catalog inclusion is separate;
 this installation uses a custom repository. Marketplace custom repositories
 require the user's GitHub authorization.
@@ -46,7 +54,7 @@ source revision to distinguish them.
 
 Add `https://github.com/psires/livolo_ec` under the app store's **Repositories**,
 then install **Livolo EC**. The repository supplies the public **aarch64** wrapper
-image `ghcr.io/psires/livolo-ec-ha-app:0.5.1`; it does not build on the HA host.
+image `ghcr.io/psires/livolo-ec-ha-app:0.5.3`; it does not build on the HA host.
 Configure the options documented below before starting the app. Install the
 native integration separately and use the app's actual internal hostname and
 the same API secret.
@@ -110,11 +118,11 @@ The development source includes a native **Set up radio** flow for an existing
 hub under **Settings → Devices & services → Livolo EC → Configure**. For a new
 hub, select **Set up radio firmware first** when entering the daemon API URL and
 token. This preview requires the matching app or companion daemon and firmware catalog; it is not
-part of the published 0.5.2 integration described above.
+part of the published 0.5.3 integration described above.
 
 The experimental profiles cover reviewed **ZB-GW04 1v2** and **Sonoff ZBDongle-E**
 units with their preserved Gecko bootloaders. They do not establish generic
-factory-firmware conversion or support for other boards. The public Supervisor
+factory-firmware conversion or support for other boards. The development Supervisor
 app's **Radio setup profile** selector exposes only **disabled** and
 **zb-gw04-1v2**. Sonoff is currently limited to the isolated HA Container setup
 with explicit companion-daemon/wrapper options; it is not a selectable profile
@@ -180,20 +188,20 @@ to **Configure → Set up radio**.
 
 ### Published ZIP installation
 
-Download the official [0.5.2 integration ZIP](https://github.com/psires/livolo_ec/releases/download/ha-0.5.2/livolo-ec-ha-0.5.2.zip)
-and verify it against the [release checksums](https://github.com/psires/livolo_ec/releases/download/ha-0.5.2/SHA256SUMS).
+Download the official [0.5.3 integration ZIP](https://github.com/psires/livolo_ec/releases/download/ha-0.5.3/livolo-ec-ha-0.5.3.zip)
+and verify it against the [release checksums](https://github.com/psires/livolo_ec/releases/download/ha-0.5.3/SHA256SUMS).
 Back up the existing integration files, then extract the ZIP into the HA
 configuration directory so `custom_components/livolo_ec/manifest.json` is beneath
 it. Keep the existing integration entry and restart HA Core.
 
 Maintainers rebuilding this release must use a clean checkout of
-`ha-0.5.2` (`25e61e5054e4a066edefa04c9810f6b060e9bdaa`), then run:
+`ha-0.5.3` (`3f78144ca1471a36c899c01bcff5cce99c360d33`), then run:
 
 ```sh
 python3 homeassistant/build_release.py
 ```
 
-That checkout produces `dist/livolo-ec-ha-0.5.2.zip`. The development branch may
+That checkout produces `dist/livolo-ec-ha-0.5.3.zip`. The development branch may
 carry a different, unreleased integration version.
 
 Use this assembled archive: the source component alone does not include its
@@ -218,8 +226,8 @@ Maintainers export a reviewed, committed source revision with:
 
 ```sh
 python3 homeassistant/export_channel.py --commit <full-source-commit> \
-  --version 0.5.2 --output dist/ha-channel-0.5.2
-python3 dist/ha-channel-0.5.2/scripts/build_release.py --tag 0.5.2
+  --version 0.5.3 --output dist/ha-channel-0.5.3
+python3 dist/ha-channel-0.5.3/scripts/build_release.py --tag 0.5.3
 ```
 
 The generated repository contains the complete integration, client, original
@@ -229,7 +237,7 @@ explicit `--preview` export cannot be released. Push the generated repository
 and ordinary matching SemVer tag only after review. Its `livolo_ec.zip` contains
 component files at its root, unlike the manual archive above.
 
-The app configuration names `ghcr.io/psires/livolo-ec-ha-app:0.5.1`. The production
+The app configuration names `ghcr.io/psires/livolo-ec-ha-app:0.5.3`. The production
 catalog is advanced only after that exact image passes container upgrade and
 anonymous registry checks. The historical Supervisor qualification above remains
 separate.

@@ -1,0 +1,77 @@
+{
+  "distribution": "0.5.3",
+  "daemon": "0.14.2",
+  "firmware_compatibility": "0.13",
+  "native_api": 1,
+  "uart": 3,
+  "firmware_payloads": false,
+  "firmware_tree_baseline": "standalone-0.5.1",
+  "source": "3f78144ca1471a36c899c01bcff5cce99c360d33",
+  "channel_commit": "0d21c4c737d9223146b34ace46d67f0637b1d9b9",
+  "channel_packaging": "00a6b190b033461c052f5f35f0e8a4e5964718c1",
+  "stable_image_platform": "linux/arm64",
+  "runs": {
+    "standalone": "https://github.com/psires/livolo_ec/actions/runs/51445904474",
+    "containers": "https://github.com/psires/livolo_ec/actions/runs/51445914216",
+    "home_assistant": "https://github.com/psires/livolo_ec/actions/runs/51446031591",
+    "installer_upgrade": "https://github.com/psires/livolo_ec/actions/runs/51446483631"
+  },
+  "verification": [
+    "Standalone wheels and source packages installed on Linux x86-64 and ARM64",
+    "Both GHCR images passed persistent replacement tests from 0.5.1 and anonymous pull checks",
+    "HACS and Marketplace upgraded 0.5.2 to 0.5.3 with a simulated daemon",
+    "All 19 component files match between HACS and manual ZIP"
+  ],
+  "limitations": [
+    "No live deployment or physical radio qualification",
+    "Dynamic routing requires an isolated experimental process and a spare TI running 0.14",
+    "Guided setup and the experimental AMD64 preview are outside this maintenance release"
+  ],
+  "images": [
+    {
+      "image": "ghcr.io/psires/livolod:0.5.3",
+      "index_digest": "sha256:b81068992a1668969f76a48b0231813156d813d8dfaa9655f982469260248ed4",
+      "platform_digest": "sha256:643ab361ad6d7d233e74367de11954a0d4c73f6c6a9195658777d42692933b93",
+      "config_digest": "sha256:acbb6a3ab8fef443bdc9c53151ef0d93c78be6c85b49a8ee9cdae84370dcf7c9",
+      "attestations": [
+        "sha256:17077ffcc418476198484f312c93559fc627ccf452e5935735edb551227cd548"
+      ],
+      "predicates": [
+        "https://spdx.dev/Document",
+        "https://slsa.dev/provenance/v1"
+      ],
+      "recipe": "9f867da4910a4370d777d85b82fd74b00d97217f"
+    },
+    {
+      "image": "ghcr.io/psires/livolo-ec-ha-app:0.5.3",
+      "index_digest": "sha256:0cdd892b7df3b9f6fdf50cd2b72930490fa7017b2eb9c1dd2b2731f416334491",
+      "platform_digest": "sha256:d6951fcd8cda4c6af87003a865016252e28c723f439d312f0e818255a0eb2036",
+      "config_digest": "sha256:59bc8c36ef02e53b1cf765535e3a48699f5964d2a42a8b718fe85d5dc88b8fbd",
+      "attestations": [
+        "sha256:f4435a681b3b0a11484f8bde59d28ae0e424de99d668ceae206379a6b8086890"
+      ],
+      "predicates": [
+        "https://spdx.dev/Document",
+        "https://slsa.dev/provenance/v1"
+      ],
+      "recipe": "9f867da4910a4370d777d85b82fd74b00d97217f"
+    }
+  ],
+  "standalone-0.5.3_sha256": {
+    "livolo-ec-0.5.3-standalone.tar.gz": "046bbf1ad13cde4e61e1bd5303bdd3a4d9ec4a286e200147dbe9d8c82cf9e43a",
+    "livolo_ec_client-0.5.3-py3-none-any.whl": "43573a6e50eedad092e9dc23cf1728979eb268072a0d9c3436d8c4970e6ca7f9",
+    "livolo_ec_client-0.5.3.tar.gz": "f3f5fb34e744c1fa6318888b772e73963933547337b1140af8b8df90d5a17e65",
+    "livolo_ec_daemon-0.14.2-py3-none-any.whl": "da80190372d49047f63af6ea321d41e886b49a22bd5fd69f821fd1221b646b46",
+    "livolo_ec_daemon-0.14.2.tar.gz": "c01d16c9100863f701ef8075a57da1f97d5f4e404e0f0b8d893af67cf1af7705",
+    "release.json": "e3a4b09945f68b3584373449506bd3dce5301779c527734801667e09f9c3379b"
+  },
+  "ha-0.5.3_sha256": {
+    "livolo-ec-ha-0.5.3.zip": "5f5408cefdf806a43bdc327d84f07c3a8f430cb924718100846bc8af5f9241dc",
+    "livolo-ec-ha-app-0.5.3-source.tar.gz": "648811317401c334f133335b9eb5051e3255883632eb2637cdf3aab45c586206",
+    "release.json": "f90a6a3642a1b19cb8960e35cf38505c156276affc07cd0afde4c4dc6dbf265f"
+  },
+  "hacs_sha256": {
+    "livolo_ec.zip": "f199721dc6ff1816bfa86fb37f1c27676f86dda67fb71abf9c7751584f4937b4",
+    "source.json": "015f60906bed902f92a5426e28963b0e77d81acd334b3045f94a83508da9c145"
+  }
+}

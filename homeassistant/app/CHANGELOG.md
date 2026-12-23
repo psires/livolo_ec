@@ -7,7 +7,14 @@
 - Candidate daemon 0.15.0 targets radio 0.14; API 1 and UART 3 remain unchanged.
 - Preserve rejected pairing evidence and improve session diagnostics.
 - No deployment or public firmware qualification is established by this version
-  allocation. The published 0.5.1 channel remains the installation baseline.
+  allocation. The published 0.5.3 channel remains the installation baseline.
+
+## 0.5.3
+
+- Update to daemon 0.14.2 with targeted re-pairing, pairing diagnostics and
+  additional one- and two-gang switch signatures.
+- Keep radio compatibility 0.13 and existing local catalogs. No radio firmware
+  is supplied. Dynamic routing stays outside normal app operation.
 
 ## 0.5.1
 
